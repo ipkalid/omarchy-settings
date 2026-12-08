@@ -299,7 +299,7 @@ void Store::buildMore() {
     {
         Setting s;
         s.id = "network.dns"; s.pane = "wifi"; s.type = "choice"; s.label = "DNS servers";
-        s.choices = asVariants({"DHCP", "Cloudflare", "Google", "Custom"});
+        s.choices = asVariants({"DHCP", "Cloudflare", "Google", "AliDNS", "Custom"});
         s.read = [this] { return QVariant(output("omarchy-dns", {})); };
         s.write = [this](const QVariant &v) {
             // Custom asks for the servers, so it gets a terminal, as in the
@@ -330,6 +330,21 @@ void Store::buildMore() {
         s.choicesList = "powerProfiles";
         s.read = [this, source] { return QVariant(readText(m_paths.state + "/omarchy/powerprofiles/" + source).trimmed()); };
         s.write = [this, source](const QVariant &v) { return runOk("omarchy-powerprofiles-set", {source, v.toString()}, 15000); };
+        add(s);
+    }
+    {
+        Setting s;
+        s.id = "power.chargeLimit"; s.pane = "power"; s.type = "choice"; s.label = "Battery charge limit";
+        s.choices = asVariants({"off", "on", "once"});
+        s.read = [this] {
+            const QString state = output("omarchy-battery-limit", {"status"}, 5000);
+            if (state == "on" || state == "mixed")
+                return QVariant(QStringLiteral("on"));
+            if (state == "off" || state == "once")
+                return QVariant(state);
+            return QVariant();
+        };
+        s.write = [this](const QVariant &v) { return runOk("omarchy-battery-limit", {v.toString()}, 10000); };
         add(s);
     }
     {
@@ -848,7 +863,10 @@ QVariant Store::listMore(const QString &name) {
             volumes << QVariantMap{{"name", v.rootPath() == "/" ? tr("System") : v.displayName()}, {"path", v.rootPath()},
                                    {"total", double(v.bytesTotal())}, {"free", double(v.bytesAvailable())}, {"fs", fs}};
         }
-        return QVariantMap{{"volumes", volumes}, {"snapper", !QStandardPaths::findExecutable("snapper").isEmpty()}};
+        static const QRegularExpression bootedSnap(R"(/\.snapshots/(\d+)/snapshot)");
+        const QString booted = bootedSnap.match(readText("/proc/cmdline")).captured(1);
+        return QVariantMap{{"volumes", volumes}, {"snapper", !QStandardPaths::findExecutable("snapper").isEmpty()},
+                           {"bootBackend", output("omarchy-boot-backend", {})}, {"bootedSnapshot", booted}};
     }
     if (name == "homeUsage") {
         // On request only: adding up a home folder can take a while.
@@ -870,6 +888,30 @@ QVariant Store::listMore(const QString &name) {
         return QVariantMap{{"folders", out.mid(0, 12)}, {"packageCache", cache}};
     }
     if (name == "snapshots") {
+        // On systemd-boot, omarchy-snapshot lists bootable snapshots without
+        // asking for a password; on Limine, snapper's list needs root.
+        if (output("omarchy-boot-backend", {}) == "systemd-boot") {
+            const ProcResult r = run("omarchy-snapshot", {"list"}, 15000);
+            static const QRegularExpression snapTitle(R"(^(Snapshot [0-9]+) \((.+)\)$)");
+            QVariantList out;
+            for (const QString &line : QString::fromUtf8(r.out).split('\n', Qt::SkipEmptyParts)) {
+                const QString number = line.section('\t', 0, 0).trimmed();
+                const QString title = line.section('\t', 1).trimmed();
+                if (number.isEmpty())
+                    continue;
+                QString desc = title, date;
+                const auto m = snapTitle.match(title);
+                if (m.hasMatch()) {
+                    desc = m.captured(1);
+                    const QString inside = m.captured(2);
+                    const int sep = inside.lastIndexOf(QStringLiteral(" · "));
+                    date = sep >= 0 ? inside.mid(sep + 3) + QStringLiteral(" · ") + inside.left(sep) : inside;
+                }
+                out << QVariantMap{{"number", number}, {"date", date}, {"description", desc}, {"bootable", true}};
+            }
+            return QVariantMap{{"ok", r.ok()}, {"error", r.ok() ? QString() : r.failure("omarchy-snapshot")},
+                               {"snapshots", out}, {"systemdBoot", true}};
+        }
         // snapper keeps its list for root; asking shows the polkit prompt.
         const ProcResult r = run("pkexec", {"snapper", "--csvout", "-c", "root", "list", "--columns", "number,date,description"}, 120000);
         QVariantList out;
@@ -877,9 +919,10 @@ QVariant Store::listMore(const QString &name) {
         for (int i = 1; i < lines.size(); ++i) {
             const QStringList f = lines[i].split(',');
             if (f.size() >= 3 && f[0] != "0")
-                out.prepend(QVariantMap{{"number", f[0]}, {"date", f[1]}, {"description", f.mid(2).join(',')}});
+                out.prepend(QVariantMap{{"number", f[0]}, {"date", f[1]}, {"description", f.mid(2).join(',')}, {"bootable", false}});
         }
-        return QVariantMap{{"ok", r.ok()}, {"error", r.ok() ? QString() : r.failure("snapper")}, {"snapshots", out}};
+        return QVariantMap{{"ok", r.ok()}, {"error", r.ok() ? QString() : r.failure("snapper")},
+                           {"snapshots", out}, {"systemdBoot", false}};
     }
     if (name == "managed") {
         // Everything Settings has changed, so it can be seen and undone.
@@ -918,8 +961,8 @@ QVariant Store::listMore(const QString &name) {
             out << QVariantMap{{"kind", "rule"}, {"key", QString::number(i)},
                                {"label", rules[i].toObject().value("class").toString(rules[i].toObject().value("title").toString())},
                                {"value", ""}};
-        if (state.value("gestures").toObject().value("workspaceSwipe").toBool())
-            out << QVariantMap{{"kind", "gesture"}, {"key", "workspaceSwipe"}, {"label", "Swipe between workspaces"}, {"value", true}};
+        if (state.value("gestures").toObject().value("disableDefaults").toBool())
+            out << QVariantMap{{"kind", "gesture"}, {"key", "disableDefaults"}, {"label", "Touchpad gestures"}, {"value", false}};
         if (state.value("nightShift").toObject().value("schedule").toBool())
             out << QVariantMap{{"kind", "nightShift"}, {"key", "schedule"}, {"label", "Night Shift schedule"},
                                {"value", state.value("nightShift").toObject().value("start").toString() + "–"
@@ -942,16 +985,19 @@ QString Store::updateState(const std::function<QString(QJsonObject &)> &change) 
 QString Store::actMore(const QString &action, const QVariantList &args) {
     const QString a0 = args.value(0).toString();
     static const QRegularExpression appId("^[A-Za-z0-9._-]{1,128}$");
+    // Desktop IDs in the dock can contain spaces (such as "Game Vibes").
+    static const QRegularExpression dockAppId("^[A-Za-z0-9_][A-Za-z0-9 ._+-]{0,127}$");
+    auto validDockApp = [&](const QString &id) { return dockAppId.match(id).hasMatch() && !id.contains(".."); };
 
     if (action == "dock.pin" || action == "dock.unpin") {
-        if (!appId.match(a0).hasMatch())
+        if (!validDockApp(a0))
             return tr("Unknown app %1").arg(a0);
         return runOk("omarchy-dock", {action == "dock.pin" ? "pin" : "unpin", a0});
     }
     if (action == "dock.order") {
         QStringList ids;
         for (const QVariant &v : args) {
-            if (!appId.match(v.toString()).hasMatch())
+            if (!validDockApp(v.toString()))
                 return tr("Unknown app %1").arg(v.toString());
             ids << v.toString();
         }
@@ -1261,7 +1307,7 @@ QString Store::actMore(const QString &action, const QVariantList &args) {
 bool Store::isMachineSpecific(const QString &id) {
     static const QStringList ids{"security.gitName", "security.gitEmail", "general.dictation", "general.hostname", "general.timezone", "general.autoTime", "network.dns", "wifi.band",
                                  "wifi.enabled", "bluetooth.enabled", "display.brightness", "keyboard.backlight",
-                                 "power.profile", "power.acProfile", "power.batteryProfile", "display.laptopScreen",
+                                 "power.profile", "power.acProfile", "power.batteryProfile", "power.chargeLimit", "display.laptopScreen",
                                  "display.mirror", "display.nightLight", "notifications.doNotDisturb",
                                  "pointer.touchpad", "pointer.touchscreen", "lock.stayAwake",
                                  "keyboard.model", "general.screenshotDir", "general.screenrecordDir"};
@@ -1329,8 +1375,10 @@ QJsonValue Store::cleanManaged(const QString &key, const QJsonValue &value) cons
                 out << v;
         return out;
     }
-    if (key == "gestures")
-        return QJsonObject{{"workspaceSwipe", value.toObject().value("workspaceSwipe").toBool()}};
+    if (key == "gestures") {
+        const bool disabled = value.toObject().value("disableDefaults").toBool();
+        return disabled ? QJsonValue(QJsonObject{{"disableDefaults", true}}) : QJsonValue::Undefined;
+    }
     if (key == "nightShift") {
         static const QRegularExpression time("^([01]\\d|2[0-3]):[0-5]\\d$");
         const QJsonObject n = value.toObject();

@@ -12,6 +12,7 @@
 //   hypr/                ~/.config/hypr: keybindings, input, look and feel, ... not monitors
 //   apps/                Omarchy's apps, pacman, AUR, Flatpak, mise, web apps, AppImages
 //   themes.json          themes added by git URL
+//   icons.json           icon sets added by git URL
 //   wallpapers/          wallpapers added to themes
 //   plugins.json         shell plugins by git URL, and whether they're on
 //   git.json             the name and email on git commits
@@ -215,7 +216,7 @@ const QList<QPair<QString, QStringList>> &categories() {
         {"desktop", {"desktop"}},
         {"hypr", {"hypr"}},
         {"apps", {"apps"}},
-        {"themes", {"themes.json", "wallpapers"}},
+        {"themes", {"themes.json", "icons.json", "wallpapers"}},
         {"plugins", {"plugins.json"}},
         {"git", {"git.json"}},
         {"dotfiles", {"dotfiles", "dotfiles.json"}},
@@ -244,7 +245,7 @@ QStringList hyprFiles(const QString &root) {
 const QList<QPair<QString, QStringList>> &shellKeys() {
     static const QList<QPair<QString, QStringList>> keys{
         {"bar", {"layout", "position", "background"}},
-        {"dock", {"pinned", "position", "autohide"}},
+        {"dock", {"pinned", "position", "visibility", "background"}},
     };
     return keys;
 }
@@ -557,6 +558,14 @@ QString Store::writeSyncSnapshot(const QString &dir, const QStringList &skip, co
                 themes.append(QJsonObject{{"slug", slug}, {"url", r.text().trimmed()}});
         }
         note(saveJson(dir + "/themes.json", themes));
+        QJsonArray icons;
+        const QString iconsRoot = m_paths.config + "/omarchy/icons";
+        for (const QString &slug : QDir(iconsRoot).entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name)) {
+            const ProcResult r = run("git", {"-C", iconsRoot + "/" + slug, "remote", "get-url", "origin"});
+            if (r.ok() && !r.text().trimmed().isEmpty())
+                icons.append(QJsonObject{{"slug", slug}, {"url", r.text().trimmed()}});
+        }
+        note(saveJson(dir + "/icons.json", icons));
         copyTree(m_paths.config + "/omarchy/backgrounds", dir + "/wallpapers");
     }
 
@@ -768,7 +777,7 @@ QString Store::syncUpload(bool force, bool automatic) {
                              "| desktop/ | Omarchy menu, dock and bar, file types, branding |\n"
                              "| hypr/ | ~/.config/hypr: keybindings, input, look and feel, autostart (not monitors) |\n"
                              "| apps/ | Omarchy apps, pacman, AUR, Flatpak, mise, web apps, AppImages |\n"
-                             "| themes.json, wallpapers/ | Themes added by URL, wallpapers you added |\n"
+                             "| themes.json, icons.json, wallpapers/ | Themes and icon sets added by URL, wallpapers you added |\n"
                              "| plugins.json | Shell plugins and whether they're on |\n"
                              "| git.json | Name and email on git commits |\n"
                              "| dotfiles/ | Files and folders you chose to sync |\n\n"
@@ -871,7 +880,7 @@ QVariantMap Store::syncPlan() {
         QStringList desktop;
         if (QFileInfo(dir + "/desktop/menu.jsonc").isFile() && !sameFile(dir + "/desktop/menu.jsonc", menuFile()))
             desktop << "menu";
-        const QJsonObject theirs = loadJson(dir + "/desktop/shell.json").toObject();
+        const QJsonObject theirs = shellSubset(loadJson(dir + "/desktop/shell.json").toObject());
         if (!theirs.isEmpty() && theirs != shellSubset(loadJson(m_paths.config + "/omarchy/shell.json").toObject()))
             desktop << "shell";
         if (QFileInfo(dir + "/desktop/mimeapps.list").isFile() && !sameFile(dir + "/desktop/mimeapps.list", m_paths.config + "/mimeapps.list"))
@@ -968,6 +977,11 @@ QVariantMap Store::syncPlan() {
             if (!QFileInfo(m_paths.config + "/omarchy/themes/" + v.toObject().value("slug").toString()).isDir())
                 themes << v.toObject().toVariantMap();
         plan["themes"] = themes;
+        QVariantList icons;
+        for (const QJsonValue &v : loadJson(dir + "/icons.json").toArray())
+            if (!QFileInfo(m_paths.config + "/omarchy/icons/" + v.toObject().value("slug").toString()).isDir())
+                icons << v.toObject().toVariantMap();
+        plan["icons"] = icons;
         QStringList wallpapers;
         for (const QString &rel : filesUnder(dir + "/wallpapers"))
             if (!QFileInfo::exists(m_paths.config + "/omarchy/backgrounds/" + rel))
@@ -1078,6 +1092,8 @@ static QVariantList planGroups(const QVariantMap &plan) {
     QVariantList themes;
     for (const QVariant &v : plan.value("themes").toList())
         themes << QVariantMap{{"label", v.toMap().value("slug")}, {"detail", tr("Theme") + " · " + v.toMap().value("url").toString()}};
+    for (const QVariant &v : plan.value("icons").toList())
+        themes << QVariantMap{{"label", v.toMap().value("slug")}, {"detail", tr("Icon set") + " · " + v.toMap().value("url").toString()}};
     themes += rows(plan.value("wallpapers").toStringList(), tr("Wallpaper"));
     group("themes", themes);
 
@@ -1348,6 +1364,8 @@ QString Store::syncApply(const QString &reviewed) {
     }
     for (const QVariant &v : plan.value("themes").toList())
         note(v.toMap().value("slug").toString(), runOk("omarchy-theme-install", {v.toMap().value("url").toString()}, 300000));
+    for (const QVariant &v : plan.value("icons").toList())
+        note(v.toMap().value("slug").toString(), runOk("omarchy-icons-install", {v.toMap().value("url").toString()}, 300000));
     for (const QString &rel : plan.value("wallpapers").toStringList())
         if (insideSnapshot(dir, dir + "/wallpapers/" + rel))
             copyTree(dir + "/wallpapers/" + rel, m_paths.config + "/omarchy/backgrounds/" + rel);
@@ -1367,7 +1385,7 @@ QString Store::syncApply(const QString &reviewed) {
         note(tr("Omarchy menu"), saveBytes(menuFile(), readBytes(dir + "/desktop/menu.jsonc")));
     }
     if (desktop.contains("shell")) {
-        const QJsonObject theirs = loadJson(dir + "/desktop/shell.json").toObject();
+        const QJsonObject theirs = shellSubset(loadJson(dir + "/desktop/shell.json").toObject());
         for (auto it = theirs.begin(); it != theirs.end(); ++it) {
             const QJsonObject part = it.value().toObject();
             for (auto key = part.begin(); key != part.end(); ++key)
@@ -1459,7 +1477,8 @@ QVariant Store::listSync() {
                         + (QFileInfo(dir + "/desktop/branding").isDir() ? 1 : 0)},
         {"hypr", filesUnder(dir + "/hypr").size()},
         {"apps", apps},
-        {"themes", loadJson(dir + "/themes.json").toArray().size() + filesUnder(dir + "/wallpapers").size()},
+        {"themes", loadJson(dir + "/themes.json").toArray().size() + loadJson(dir + "/icons.json").toArray().size()
+                       + filesUnder(dir + "/wallpapers").size()},
         {"plugins", loadJson(dir + "/plugins.json").toArray().size()},
         {"git", QFileInfo(dir + "/git.json").isFile() ? 1 : 0},
         {"dotfiles", state.value("dotfiles").toArray().size()},

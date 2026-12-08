@@ -250,8 +250,13 @@ QString renderLua(const QJsonObject &state) {
     if (!workspaceRules.isEmpty())
         out += "\n" + workspaceRules;
 
-    if (state.value("gestures").toObject().value("workspaceSwipe").toBool())
-        out += "\nhl.gesture({ fingers = 3, direction = \"horizontal\", action = \"workspace\" })\n";
+    if (state.value("gestures").toObject().value("disableDefaults").toBool()) {
+        out += "\n-- Turn off Omarchy's default touchpad gestures.\n";
+        for (const char *dir : {"left", "right", "up", "down"})
+            out += QStringLiteral("hl.gesture({ fingers = 3, direction = \"%1\", action = \"unset\" })\n").arg(QLatin1String(dir));
+        for (const char *dir : {"left", "right", "down"})
+            out += QStringLiteral("hl.gesture({ fingers = 4, direction = \"%1\", action = \"unset\" })\n").arg(QLatin1String(dir));
+    }
 
     // Keyboard shortcuts: defaults turned off, then the user's own, each
     // replacing whatever had its keys.

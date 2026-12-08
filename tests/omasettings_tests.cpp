@@ -164,10 +164,11 @@ private slots:
 
     void luaWritesDisabledMonitorsAndGestures() {
         QJsonObject state{{"monitors", QJsonObject{{"eDP-1", QJsonObject{{"disabled", true}}}}},
-                          {"gestures", QJsonObject{{"workspaceSwipe", true}}}};
+                          {"gestures", QJsonObject{{"disableDefaults", true}}}};
         const QString lua = Hypr::renderLua(state);
         QVERIFY(lua.contains(R"(hl.monitor({ output = "eDP-1", disabled = true }))"));
-        QVERIFY(lua.contains("hl.gesture({ fingers = 3"));
+        QVERIFY(lua.contains(R"(hl.gesture({ fingers = 3, direction = "left", action = "unset" }))"));
+        QVERIFY(lua.contains(R"(hl.gesture({ fingers = 4, direction = "down", action = "unset" }))"));
         QVERIFY(!lua.contains("hl.config"));
     }
 
@@ -410,7 +411,10 @@ private slots:
         Store store(pathsIn(dir), sys.exec());
         const QString tools = dir.path() + "/omarchy-tools.toml";
         qputenv("OMARCHY_MISE_CONFIG_PATH", tools.toUtf8());
-        // Without Omarchy's tools file there's nothing to turn off.
+        // Without Omarchy's tools file, or with Omarchy 4.6's empty stub,
+        // there's nothing to turn off.
+        QVERIFY(!store.read("software.miseDefaultTools").isValid());
+        writeText(tools, "# No default mise tools\n");
         QVERIFY(!store.read("software.miseDefaultTools").isValid());
         writeText(tools, "[tools]\nnode = \"lts\"\n");
         QCOMPARE(store.read("software.miseDefaultTools"), QVariant(true));
@@ -1522,14 +1526,34 @@ private slots:
         QTemporaryDir dir;
         FakeSystem sys;
         sys.answer("omarchy-kernel list", "linux\nlinux-omarchy\n");
-        sys.answer("omarchy-plymouth-list", "nord\ntokyo-night\n");
         Store store(pathsIn(dir), sys.exec());
         QCOMPARE(store.terminalCommand("kernel:linux"), (QStringList{"omarchy-kernel", "set", "linux"}));
         QVERIFY(store.terminalCommand("kernel:linux; reboot").isEmpty());
-        QCOMPARE(store.terminalCommand("bootScreen:nord"), (QStringList{"omarchy-plymouth-set-by-theme", "nord"}));
-        QVERIFY(store.terminalCommand("bootScreen:../../etc").isEmpty());
+        QCOMPARE(store.terminalCommand("region:cn"), (QStringList{"omarchy-region-set", "cn"}));
+        QCOMPARE(store.terminalCommand("region:global"), (QStringList{"omarchy-region-set", "global"}));
+        QVERIFY(store.terminalCommand("region:eu").isEmpty());
+        QCOMPARE(store.terminalCommand("topRow:fnkeys"), (QStringList{"omarchy-device-keyboard-toprow", "fnkeys"}));
+        QCOMPARE(store.terminalCommand("topRow:mediakeys"), (QStringList{"omarchy-device-keyboard-toprow", "mediakeys"}));
+        QVERIFY(store.terminalCommand("topRow:other").isEmpty());
+        QCOMPARE(store.terminalCommand("snapshotBoot:42"), (QStringList{"omarchy-snapshot", "boot", "42"}));
+        QCOMPARE(store.terminalCommand("snapshotRestore:42"), (QStringList{"omarchy-snapshot", "restore", "42"}));
+        QCOMPARE(store.terminalCommand("snapshotRestoreCurrent"), (QStringList{"omarchy-snapshot", "restore"}));
+        QVERIFY(store.terminalCommand("snapshotBoot:42;rm").isEmpty());
+        QCOMPARE(store.terminalCommand("font:maple"),
+                 (QStringList{"omarchy-install-font", "Maple Mono CN", "maplemono-nf-cn-basic", "Maple Mono NF CN"}));
         QCOMPARE(store.terminalCommand("sshdRemove"), (QStringList{"omarchy-remove-security-sshd"}));
         QCOMPARE(store.terminalCommand("sudoPasswordlessOff"), (QStringList{"omarchy-sudo-passwordless", "--disable"}));
+        QCOMPARE(store.terminalCommand("passwordlessLogin"), (QStringList{"omarchy-setup-security-passwordless-login"}));
+        QCOMPARE(store.terminalCommand("passwordlessLoginOff"), (QStringList{"omarchy-setup-security-passwordless-login", "--disable"}));
+        QCOMPARE(store.terminalCommand("secureBoot"), (QStringList{"omarchy-setup-security-secure-boot"}));
+        QCOMPARE(store.terminalCommand("iconsUpdate"), (QStringList{"omarchy-icons-update"}));
+        QCOMPARE(store.terminalCommand("gamesUpdate"), (QStringList{"omarchy-games-vibes-update"}));
+        QCOMPARE(store.terminalCommand("refreshDock"), (QStringList{"omarchy-refresh-dock"}));
+        QCOMPARE(store.terminalCommand("rollcall"), (QStringList{"omarchy-rollcall"}));
+        // Removed in Omarchy 4.6.
+        QVERIFY(store.terminalCommand("bootScreen:nord").isEmpty());
+        QVERIFY(store.terminalCommand("directBoot").isEmpty());
+        QVERIFY(store.terminalCommand("refreshPlymouth").isEmpty());
         QVERIFY(store.terminalCommand("rm").isEmpty());
         QVERIFY(store.act("launch", {"kernel:evil"}).contains("Unknown command"));
     }
@@ -1570,7 +1594,10 @@ private slots:
         QVERIFY(store.act("branding.reset", {"../etc"}).contains("Unknown branding"));
         QVERIFY(store.act("haptics.set", {"max"}).contains("Unknown strength"));
         QCOMPARE(store.write("general.agent", "codex"), QString());
-        QVERIFY(sys.calls.contains("omarchy-default-agent codex"));
+        QVERIFY(sys.calls.contains("omarchy-default-agent --select codex"));
+        QCOMPARE(store.write("general.agent", "local"), QString());
+        QVERIFY(sys.calls.contains("omarchy-default-agent --select local"));
+        QVERIFY(store.write("general.agent", "commandcode").contains("not one of"));
         QVERIFY(store.write("general.agent", "rm -rf").contains("not one of"));
     }
 
@@ -1581,15 +1608,18 @@ private slots:
         sys.answers.insert("omarchy-pkg-present fprintd", ProcResult{true, 1, {}, {}});
         sys.answers.insert("omarchy-sudo-docker --configured", ProcResult{true, 1, {}, {}});
         sys.answers.insert("omarchy-sudo-passwordless --active", ProcResult{true, 1, {}, {}});
-        sys.answer("omarchy-boot-direct --number", "0003");
+        sys.answer("omarchy-boot-backend", "systemd-boot");
         Store store(pathsIn(dir), sys.exec());
         const QVariantMap sec = store.list("security").toMap();
         QVERIFY(sec.value("sshd").toBool());
         QVERIFY(!sec.value("fingerprint").toBool());
+        QVERIFY(sec.value("fingerprintHardware").toBool());
         QVERIFY(sec.value("fido2").toBool());
         QVERIFY(sec.value("dockerSudoless").toBool());
         QVERIFY(!sec.value("passwordlessSudo").toBool());
-        QVERIFY(sec.value("directBoot").toBool());
+        QVERIFY(sec.value("passwordlessLogin").toBool());
+        QCOMPARE(sec.value("bootBackend").toString(), QString("systemd-boot"));
+        QVERIFY(sec.value("secureBootAvailable").toBool());
         // Added to the docker group, but this session started without it.
         QVERIFY(sec.value("dockerAfterRestart").toBool());
     }
@@ -2688,6 +2718,307 @@ private slots:
         for (const QString &file : QDir(QStringLiteral(SRCDIR) + "/../src/i18n").entryList({"*.json"}))
             QVERIFY2(qrc.contains("<file alias=\"i18n/" + file + "\">i18n/" + file + "</file>"),
                      qPrintable(file + " is not in resources.qrc"));
+    }
+
+    // ---- Omarchy 4.6 features ---------------------------------------------------------
+    void omarchy46IconSetsDockAndRegionSettings() {
+        QTemporaryDir dir;
+        FakeSystem sys;
+        // Icon sets: built-in Papercraft + user-added Custom Icons + Original.
+        writeText(dir.path() + "/omarchy/icons/papercraft/preview.png", "png");
+        writeText(dir.path() + "/config/omarchy/icons/custom-icons/preview.png", "png");
+        sys.answer("omarchy-icons-current", "Papercraft\n");
+        sys.answer("omarchy-icons-list", "Papercraft\nCustom Icons\nOriginal\n");
+        // Dock visibility & background.
+        sys.answer("omarchy-dock visibility", "first-app\n");
+        sys.answer("omarchy-dock background", "glassy\n");
+        // Region formats & edition.
+        sys.answer("omarchy-region-formats", "en-GB\n");
+        sys.answer("omarchy-region-formats list", "en-US\tEnglish (US)\t1,234.56 · 12/31/2026\nen-GB\tEnglish (UK)\t1,234.56 · 31/12/2026\n");
+        sys.answer("omarchy-region", "cn\n");
+        sys.answer("omarchy-device-keyboard-toprow", "fnkeys\n");
+        // Game Vibes git repo in ~/Games/vibes.
+        QDir().mkpath(dir.path() + "/home/Games/vibes/snake/.git");
+        // Stub executables so Store::launch finds them in m_paths.omarchy/bin.
+        for (const char *bin : {"omarchy-launch-editor", "omarchy-system", "omarchy-restart-browser",
+                                "omarchy-launch-floating-terminal-with-presentation",
+                                "omarchy-setup-security-fingerprint"}) {
+            const QString p = dir.path() + "/omarchy/bin/" + QString::fromUtf8(bin);
+            writeText(p, "#!/bin/sh\n");
+            QFile::setPermissions(p, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        }
+
+        Store store(pathsIn(dir), sys.exec());
+        QStringList launched;
+        store.setLauncher([&](const QString &prog, const QStringList &args) {
+            launched << (QStringList{QFileInfo(prog).fileName()} + args).join(' ');
+            return true;
+        });
+
+        // Icon sets list, set, install, remove.
+        QCOMPARE(store.read("appearance.icons").toString(), QString("Papercraft"));
+        const QVariantList icons = store.list("iconSets").toList();
+        QCOMPARE(icons.size(), 3);
+        QVERIFY(icons[0].toMap().value("current").toBool());
+        QVERIFY(icons[0].toMap().value("stock").toBool());
+        QVERIFY(!icons[0].toMap().value("custom").toBool());
+        QVERIFY(icons[0].toMap().value("preview").toString().endsWith("/papercraft/preview.png"));
+        QVERIFY(icons[1].toMap().value("custom").toBool());
+        QVERIFY(!icons[1].toMap().value("stock").toBool());
+        QVERIFY(icons[2].toMap().value("stock").toBool());
+        QVERIFY(!icons[2].toMap().value("custom").toBool());
+        QCOMPARE(store.write("appearance.icons", "Custom Icons"), QString());
+        QVERIFY(sys.calls.contains("omarchy-icons-set Custom Icons"));
+        QVERIFY(!store.write("appearance.icons", "../evil").isEmpty());
+        QCOMPARE(store.act("icons.install", {"https://github.com/someone/my-icons"}), QString());
+        QVERIFY(sys.calls.contains("omarchy-icons-install https://github.com/someone/my-icons"));
+        QVERIFY(!store.act("icons.install", {"not-a-url"}).isEmpty());
+        QCOMPARE(store.act("icons.remove", {"custom-icons"}), QString());
+        QVERIFY(sys.calls.contains("omarchy-icons-remove custom-icons"));
+        QVERIFY(!store.act("icons.remove", {"papercraft"}).isEmpty());
+
+        // Dock visibility/background & Clear bar default, plus shell.json fallbacks.
+        QCOMPARE(store.read("desktop.dockVisibility").toString(), QString("first-app"));
+        QCOMPARE(store.write("desktop.dockVisibility", "hidden"), QString());
+        QVERIFY(sys.calls.contains("omarchy-dock visibility hidden"));
+        QCOMPARE(store.read("desktop.dockBackground").toString(), QString("glassy"));
+        QCOMPARE(store.write("desktop.dockBackground", "none"), QString());
+        QVERIFY(sys.calls.contains("omarchy-dock background none"));
+        QCOMPARE(store.read("appearance.barBackground").toString(), QString("none"));
+        // Fallback to shell.json when omarchy-dock produces no output (including legacy autohide).
+        sys.answer("omarchy-dock visibility", "");
+        sys.answer("omarchy-dock background", "");
+        writeText(dir.path() + "/config/omarchy/shell.json", R"({"dock":{"autohide":true,"background":"none"}})");
+        QCOMPARE(store.read("desktop.dockVisibility").toString(), QString("hidden"));
+        QCOMPARE(store.read("desktop.dockBackground").toString(), QString("none"));
+        writeText(dir.path() + "/config/omarchy/shell.json", R"({"dock":{"visibility":"always"}})");
+        QCOMPARE(store.read("desktop.dockVisibility").toString(), QString("always"));
+        QCOMPARE(store.read("desktop.dockBackground").toString(), QString("auto"));
+        // Desktop & Dock Restore Defaults resets dock visibility and background.
+        QCOMPARE(store.resetPane("desktop"), QString());
+        QVERIFY(sys.calls.contains("omarchy-dock visibility first-app"));
+        // Dock pinning/unpinning/ordering accepts spaces (e.g. "Game Vibes") and rejects unsafe ids.
+        QCOMPARE(store.act("dock.pin", {"Game Vibes"}), QString());
+        QVERIFY(sys.calls.contains("omarchy-dock pin Game Vibes"));
+        QCOMPARE(store.act("dock.unpin", {"Game Vibes"}), QString());
+        QVERIFY(sys.calls.contains("omarchy-dock unpin Game Vibes"));
+        QCOMPARE(store.act("dock.order", {"folio", "Game Vibes"}), QString());
+        QVERIFY(sys.calls.contains("omarchy-dock pinned folio Game Vibes"));
+        QVERIFY(!store.act("dock.pin", {"../evil"}).isEmpty());
+        QVERIFY(!store.act("dock.pin", {"-flag"}).isEmpty());
+        QVERIFY(!store.act("dock.pin", {"a/b"}).isEmpty());
+        // Original icon set can never be removed even if a folder of that name exists.
+        QDir().mkpath(dir.path() + "/config/omarchy/icons/original");
+        QVERIFY(!store.act("icons.remove", {"original"}).isEmpty());
+
+        // Region formats, edition, AliDNS, keyboard top row, gameExtras.
+        QCOMPARE(store.read("general.formats").toString(), QString("en-GB"));
+        QCOMPARE(store.list("regionFormats").toList().size(), 2);
+        QCOMPARE(store.write("general.formats", "default"), QString());
+        QVERIFY(sys.calls.contains("omarchy-region-formats default"));
+        QVERIFY(!store.write("general.formats", "bad/format").isEmpty());
+        QCOMPARE(store.write("network.dns", "AliDNS"), QString());
+        QVERIFY(sys.calls.contains("omarchy-dns AliDNS"));
+        const QVariantMap sysInfo = store.list("system").toMap();
+        QCOMPARE(sysInfo.value("region").toString(), QString("cn"));
+        QVERIFY(sysInfo.value("iconExtras").toBool());
+        QVERIFY(sysInfo.value("gameExtras").toBool());
+        QCOMPARE(store.list("hardware").toMap().value("keyboardTopRow").toString(), QString("fnkeys"));
+
+        // Launches: omarchy-launch-editor, firmware, browser restart, password, fingerprint panel.
+        QCOMPARE(store.act("edit", {"hyprland"}), QString());
+        QVERIFY(launched.last().startsWith("omarchy-launch-editor "));
+        QCOMPARE(store.act("system.firmware", {}), QString());
+        QVERIFY(sys.calls.contains("omarchy-system firmware"));
+        QCOMPARE(store.act("restart.browser", {}), QString());
+        QCOMPARE(launched.last(), QString("omarchy-restart-browser"));
+        QCOMPARE(store.act("launch", {"password"}), QString());
+        QVERIFY(launched.last().contains("omarchy-drive-password"));
+        QVERIFY(launched.last().contains("--login"));
+        QCOMPARE(store.act("launch", {"fingerprint"}), QString());
+        QCOMPARE(launched.last(), QString("omarchy-setup-security-fingerprint"));
+    }
+
+    void omarchy46BatteryChargeLimitGesturesAndSnapshots() {
+        QTemporaryDir dir;
+        FakeSystem sys;
+        sys.answer("omarchy-battery-limit status", "on\n");
+        sys.answer("omarchy-battery-limit status --shell",
+                   "state\ton\nsupported\t1\nmode\tthreshold\nend\t80\nstart\t75\n");
+        sys.answer("omarchy-boot-backend", "systemd-boot\n");
+        sys.answer("omarchy-snapshot list",
+                   "12\tSnapshot 12 (4.6.0 · 2026-12-04 23:00)\n11\tPlain snapshot\n");
+        Store store(pathsIn(dir), sys.exec());
+
+        // Charge limit read/write, mixed/unsupported states, battery list parsing & machine-specific guard.
+        QVERIFY(Store::isMachineSpecific("power.chargeLimit"));
+        QCOMPARE(store.read("power.chargeLimit").toString(), QString("on"));
+        const QVariantMap bat = store.list("battery").toMap();
+        QVERIFY(bat.value("limitSupported").toBool());
+        QCOMPARE(bat.value("limitState").toString(), QString("on"));
+        QCOMPARE(bat.value("limitMode").toString(), QString("threshold"));
+        QCOMPARE(bat.value("limitEnd").toInt(), 80);
+        QCOMPARE(bat.value("limitStart").toInt(), 75);
+        sys.answer("omarchy-battery-limit status", "mixed\n");
+        QCOMPARE(store.read("power.chargeLimit").toString(), QString("on"));
+        sys.answer("omarchy-battery-limit status", "unsupported\n");
+        QVERIFY(!store.read("power.chargeLimit").isValid());
+        sys.answer("omarchy-battery-limit status --shell", "state\ton\nsupported\t1\nmode\tfirmware\n");
+        const QVariantMap fwBat = store.list("battery").toMap();
+        QVERIFY(fwBat.value("limitSupported").toBool());
+        QCOMPARE(fwBat.value("limitMode").toString(), QString("firmware"));
+        QVERIFY(!fwBat.contains("limitEnd"));
+        QCOMPARE(store.write("power.chargeLimit", "once"), QString());
+        QVERIFY(sys.calls.contains("omarchy-battery-limit once"));
+        QVERIFY(!store.write("power.chargeLimit", "fifty").isEmpty());
+
+        // Touchpad gestures toggle (on by default; off writes disableDefaults; reset restores).
+        QCOMPARE(store.read("trackpad.gestures"), QVariant(true));
+        QCOMPARE(store.write("trackpad.gestures", false), QString());
+        QCOMPARE(store.read("trackpad.gestures"), QVariant(false));
+        QVERIFY(store.managedState().value("gestures").toObject().value("disableDefaults").toBool());
+        bool foundManaged = false;
+        for (const QVariant &v : store.list("managed").toList())
+            if (v.toMap().value("kind") == "gesture" && v.toMap().value("key") == "disableDefaults")
+                foundManaged = true;
+        QVERIFY(foundManaged);
+        QCOMPARE(store.resetPane("pointer"), QString());
+        QCOMPARE(store.read("trackpad.gestures"), QVariant(true));
+
+        // systemd-boot snapshots list without pkexec, splitting Omarchy's title format cleanly.
+        QCOMPARE(store.list("storage").toMap().value("bootBackend").toString(), QString("systemd-boot"));
+        const QVariantMap snaps = store.list("snapshots").toMap();
+        QVERIFY(snaps.value("ok").toBool());
+        QVERIFY(snaps.value("systemdBoot").toBool());
+        QCOMPARE(snaps.value("snapshots").toList().size(), 2);
+        const QVariantMap s0 = snaps.value("snapshots").toList()[0].toMap();
+        QCOMPARE(s0.value("number").toInt(), 12);
+        QCOMPARE(s0.value("description").toString(), QString("Snapshot 12"));
+        QCOMPARE(s0.value("date").toString(), QString("2026-12-04 23:00 · 4.6.0"));
+        QVERIFY(s0.value("bootable").toBool());
+        const QVariantMap s1 = snaps.value("snapshots").toList()[1].toMap();
+        QCOMPARE(s1.value("description").toString(), QString("Plain snapshot"));
+        QCOMPARE(s1.value("date").toString(), QString());
+        QVERIFY(!sys.calls.join("|").contains("pkexec"));
+    }
+
+    void omarchy46SoftwareCatalogAndDefaultApps() {
+        QTemporaryDir dir;
+        FakeSystem sys;
+        writeText(dir.path() + "/omarchy/default/omarchy/omarchy-menu.jsonc",
+                  "{\n"
+                  "  \"install.ai.desktop.claude\": {\"label\":\"Claude Desktop\",\"action\":\"c\",\"disabled\":\"omarchy-pkg-present claude-desktop\"},\n"
+                  "  \"remove.ai.desktop.claude\": {\"label\":\"Claude Desktop\",\"action\":\"rc\",\"when\":\"omarchy-pkg-present claude-desktop\"},\n"
+                  "  \"install.ai.cli.antigravity\": {\"label\":\"Antigravity\",\"action\":\"omarchy-install-ai-cli agy\",\"disabled\":\"omarchy-pkg-present antigravity-cli\"},\n"
+                  "  \"remove.ai.cli.antigravity\": {\"label\":\"Antigravity\",\"action\":\"omarchy-remove-ai-cli agy\",\"when\":\"omarchy-pkg-present antigravity-cli\"},\n"
+                  "  \"install.ai.cli.ollama\": {\"label\":\"Ollama\",\"action\":\"o\",\"disabled\":\"omarchy-pkg-present ollama\"},\n"
+                  "  \"remove.ai.cli.ollama\": {\"label\":\"Ollama\",\"action\":\"ro\",\"when\":\"omarchy-pkg-present ollama\"},\n"
+                  "  \"install.cli.github\": {\"label\":\"GitHub\",\"action\":\"g\",\"disabled\":\"omarchy-pkg-present github-cli\"},\n"
+                  "  \"remove.cli.github\": {\"label\":\"GitHub\",\"action\":\"rg\",\"when\":\"omarchy-pkg-present github-cli\"},\n"
+                  "  \"install.gaming.vibes\": {\"label\":\"Game Vibes\",\"action\":\"gv\"},\n"
+                  "  \"remove.gaming.vibes\": {\"label\":\"Game Vibes Game\",\"action\":\"rgv\",\"when\":\"true\"},\n"
+                  "  \"setup.default.dictation.hex\": {\"label\":\"Hex\",\"action\":\"omarchy-default-dictation hex\"},\n"
+                  "  \"remove.dictation.hex\": {\"label\":\"Hex\",\"action\":\"rh\",\"when\":\"omarchy-pkg-present hex\"}\n"
+                  "}\n");
+        sys.answerPrefix("bash -c", "i:agent.agy\ni:gaming.vibes\nlocal\npi\nagy\n");
+        for (const char *cmd : {"plain", "ladybird"}) {
+            const QString p = dir.path() + "/bin/" + QString::fromUtf8(cmd);
+            writeText(p, "#!/bin/sh\n");
+            QFile::setPermissions(p, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        }
+        const QByteArray oldPath = qgetenv("PATH");
+        qputenv("PATH", (dir.path() + "/bin").toUtf8());
+        Store store(pathsIn(dir), sys.exec());
+        QHash<QString, QVariantMap> items;
+        for (const QVariant &v : store.list("software").toList())
+            items.insert(v.toMap().value("key").toString(), v.toMap());
+        const QVariantMap defaults = store.list("defaultApps").toMap();
+        qputenv("PATH", oldPath);
+
+        QCOMPARE(QSet<QString>(items.keyBegin(), items.keyEnd()),
+                 (QSet<QString>{"ai.claude", "ai.ollama", "agent.agy", "cli.github", "gaming.vibes", "dictation.hex"}));
+        QCOMPARE(items["ai.claude"].value("label").toString(), QString("Claude Desktop"));
+        QCOMPARE(items["agent.agy"].value("removeId").toString(), QString("remove.ai.cli.antigravity"));
+        QVERIFY(!items["agent.agy"].value("dropRemove").toBool());
+        QCOMPARE(items["cli.github"].value("category").toString(), QString("cli"));
+        QVERIFY(items["gaming.vibes"].value("repeatable").toBool());
+        QVERIFY(!items["dictation.hex"].value("repeatable").toBool());
+        QCOMPARE(defaults.value("editor").toStringList(), QStringList{"plain"});
+        QCOMPARE(defaults.value("browser").toStringList(), QStringList{"ladybird"});
+        QCOMPARE(defaults.value("agent").toStringList(), (QStringList{"local", "pi", "agy"}));
+    }
+
+    void omarchy46SyncAndWatcherPaths() {
+        QTemporaryDir dir;
+        FakeSystem sys;
+        Paths p = pathsIn(dir);
+        p.data = dir.path() + "/data";
+        writeText(p.config + "/omarchy/shell.json",
+                  R"({"dock":{"pinned":["folio"],"position":"bottom","visibility":"hidden","background":"glassy"}})");
+        QDir().mkpath(p.config + "/omarchy/icons/my-icons");
+        sys.answer("git -C " + p.config + "/omarchy/icons/my-icons remote get-url origin",
+                   "https://github.com/someone/my-icons.git\n");
+        Store store(p, sys.exec());
+
+        const QString snap = store.syncDir();
+        QCOMPARE(store.writeSyncSnapshot(snap, {}, {}), QString());
+        const QJsonObject dock = QJsonDocument::fromJson(readText(snap + "/desktop/shell.json").toUtf8()).object().value("dock").toObject();
+        QCOMPARE(dock.value("visibility").toString(), QString("hidden"));
+        QCOMPARE(dock.value("background").toString(), QString("glassy"));
+        const QJsonArray icons = QJsonDocument::fromJson(readText(snap + "/icons.json").toUtf8()).array();
+        QCOMPARE(icons.size(), 1);
+        QCOMPARE(icons[0].toObject().value("slug").toString(), QString("my-icons"));
+        // Remove locally so syncPlan schedules installing it.
+        QDir(p.config + "/omarchy/icons/my-icons").removeRecursively();
+        QCOMPARE(store.syncPlan().value("icons").toList().size(), 1);
+        // Legacy 4.5 dock.autohide in a synced shell.json is ignored by shellSubset.
+        writeText(p.config + "/omarchy/shell.json", R"({"dock":{"position":"bottom"}})");
+        writeText(snap + "/desktop/shell.json", R"({"dock":{"position":"bottom","autohide":true}})");
+        QVERIFY(!store.syncPlan().value("desktop").toStringList().contains("shell"));
+        // Export excludes machine-specific power.chargeLimit and keeps new 4.6 settings.
+        sys.answer("omarchy-icons-current", "Arcade\n");
+        sys.answer("omarchy-region-formats", "en-DK\n");
+        sys.answer("omarchy-battery-limit status", "on\n");
+        const QString exportFile = dir.path() + "/export46.json";
+        QCOMPARE(store.act("settings.export", {exportFile}), QString());
+        const QJsonObject exported = QJsonDocument::fromJson(readText(exportFile).toUtf8()).object().value("settings").toObject();
+        QVERIFY(!exported.contains("power.chargeLimit"));
+        QCOMPARE(exported.value("appearance.icons").toString(), QString("Arcade"));
+        QCOMPARE(exported.value("general.formats").toString(), QString("en-DK"));
+        QCOMPARE(exported.value("trackpad.gestures").toBool(), true);
+
+        // Turkish percentage strings never collide with Qt's %1 placeholder.
+        {
+            QTemporaryDir langDir;
+            const QString langFile = langDir.path() + "/lang";
+            writeText(langFile, "tr\n");
+            Translator tr(langFile, QStringLiteral(SRCDIR) + "/../src/i18n");
+            const QString s = tr.translate("PanePower", "Topping up to 100% this time; returns to %1% after unplugging").arg(80);
+            QVERIFY2(s.contains("100%") && s.contains("80%") && !s.contains("8000"), qPrintable(s));
+        }
+
+        // StateWatcher rules for new 4.6 paths.
+        const QList<WatchRule> rules = StateWatcher::rules(p);
+        const QStringList all{"power.chargeLimit", "appearance.icons", "general.formats",
+                              "desktop.dockVisibility", "desktop.dockBackground"};
+        QStringList ids, lists;
+        StateWatcher::resolve(rules, all, p.state + "/omarchy/battery/limit", ids, lists);
+        QVERIFY(ids.contains("power.chargeLimit"));
+        QVERIFY(lists.contains("battery"));
+        ids.clear(); lists.clear();
+        StateWatcher::resolve(rules, all, p.config + "/omarchy/icons/my-icons", ids, lists);
+        QVERIFY(lists.contains("iconSets"));
+        ids.clear(); lists.clear();
+        StateWatcher::resolve(rules, all, p.state + "/omarchy/current/icons", ids, lists);
+        QVERIFY(ids.contains("appearance.icons"));
+        QVERIFY(lists.contains("iconSets"));
+        ids.clear(); lists.clear();
+        StateWatcher::resolve(rules, all, p.config + "/uwsm/env.d/formats", ids, lists);
+        QVERIFY(ids.contains("general.formats"));
+        ids.clear(); lists.clear();
+        StateWatcher::resolve(rules, all, p.config + "/omarchy/shell.json", ids, lists);
+        QVERIFY(ids.contains("desktop.dockVisibility"));
+        QVERIFY(ids.contains("desktop.dockBackground"));
     }
 };
 

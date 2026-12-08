@@ -54,7 +54,7 @@ SettingsPage {
             options: [
                 { value: "opaque", text: qsTr("Opaque") },
                 { value: "glassy", text: qsTr("Glassy") },
-                { value: "none", text: qsTr("None") }
+                { value: "none", text: qsTr("Clear") }
             ]
         }
         SliderRow {

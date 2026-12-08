@@ -1,6 +1,7 @@
 <RCC>
     <qresource prefix="/">
         <file alias="Main.qml">Main.qml</file>
+        <file alias="qml/AppearanceIcons.qml">qml/AppearanceIcons.qml</file>
         <file alias="qml/AppearanceThemes.qml">qml/AppearanceThemes.qml</file>
         <file alias="qml/BrandingGroup.qml">qml/BrandingGroup.qml</file>
         <file alias="qml/ButtonRow.qml">qml/ButtonRow.qml</file>
@@ -22,7 +23,6 @@
         <file alias="qml/IdentifyOverlay.qml">qml/IdentifyOverlay.qml</file>
         <file alias="qml/InfoRow.qml">qml/InfoRow.qml</file>
         <file alias="qml/KeyboardShortcuts.qml">qml/KeyboardShortcuts.qml</file>
-        <file alias="qml/LockBootScreen.qml">qml/LockBootScreen.qml</file>
         <file alias="qml/NavRow.qml">qml/NavRow.qml</file>
         <file alias="qml/OmaButton.qml">qml/OmaButton.qml</file>
         <file alias="qml/OmaDialog.qml">qml/OmaDialog.qml</file>

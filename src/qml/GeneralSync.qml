@@ -39,7 +39,7 @@ SettingsPage {
         { key: "apps", title: qsTr("Apps"), glyph: "\u{F003B}",
           about: qsTr("Omarchy's apps, pacman and AUR packages, Flatpak, mise tools, web apps, AppImages") },
         { key: "themes", title: qsTr("Themes & Wallpapers"), glyph: "\u{F03D8}",
-          about: qsTr("Themes added by URL, and wallpapers you added") },
+          about: qsTr("Themes and icon sets added by URL, and wallpapers you added") },
         { key: "plugins", title: qsTr("Plugins"), glyph: "\u{F0431}",
           about: qsTr("Shell plugins added by URL, and which are on") },
         { key: "git", title: qsTr("Git Identity"), glyph: "\u{F02A2}",
@@ -262,7 +262,7 @@ SettingsPage {
         acceptText: qsTr("Apply")
         canAccept: !loading && !preview.error && groups.length > 0
         onOpened: backend.load("syncPreview")
-        onAccepted: backend.act("sync.apply", [preview.commit || ""], ["sync", "software", "webapps", "themes", "plugins", "menu"])
+        onAccepted: backend.act("sync.apply", [preview.commit || ""], ["sync", "software", "webapps", "themes", "iconSets", "plugins", "menu"])
 
         RowLayout {
             visible: applyDialog.loading

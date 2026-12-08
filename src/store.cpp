@@ -585,6 +585,18 @@ void Store::build() {
             return runOk("omarchy-language", {v}, 180000);
         }));
     m_settings.last().choicesList = "languages";
+    add(commandSetting("general.formats", "general", "Number and date formats", {},
+        [this] {
+            const QString v = output("omarchy-region-formats", {});
+            return v.isEmpty() ? QStringLiteral("default") : v;
+        },
+        [this](const QString &v) {
+            static const QRegularExpression valid("^(default|[a-z]{2,3}(-[A-Za-z]{2})?)$");
+            if (!valid.match(v).hasMatch())
+                return tr("Unknown format %1").arg(v);
+            return runOk("omarchy-region-formats", {v}, 180000);
+        }));
+    m_settings.last().choicesList = "regionFormats";
     add(commandSetting("general.timezone", "general", "Time zone", {},
         [this] { return output("timedatectl", {"show", "-p", "Timezone", "--value"}); },
         [this](const QString &v) {
@@ -610,7 +622,7 @@ void Store::build() {
         [this] { return output("omarchy-bar", {"get", "omarchy.clock", "format"}); },
         [this](const QString &v) { return runOk("omarchy-bar", {"set", "omarchy.clock", "format", v}); }));
     add(commandSetting("general.browser", "general", "Web browser",
-        strings({"chromium", "chrome", "brave", "brave-origin", "edge", "firefox", "zen"}),
+        strings({"chromium", "chrome", "brave", "brave-origin", "edge", "firefox", "zen", "ladybird"}),
         [this] { return output("omarchy-default-browser", {}); },
         [this](const QString &v) { return runOk("omarchy-default-browser", {v}, 15000); }));
     add(commandSetting("general.terminal", "general", "Terminal",
@@ -618,7 +630,7 @@ void Store::build() {
         [this] { return output("omarchy-default-terminal", {}); },
         [this](const QString &v) { return runOk("omarchy-default-terminal", {v}, 15000); }));
     add(commandSetting("general.editor", "general", "Text editor",
-        strings({"nvim", "code", "cursor", "zed", "sublime_text", "helix", "vim", "emacs"}),
+        strings({"plain", "nvim", "code", "cursor", "zed", "sublime_text", "helix", "vim", "emacs"}),
         [this] {
             const QString e = output("omarchy-default-editor", {});
             return e == "subl" ? QStringLiteral("sublime_text") : e == "zeditor" ? QStringLiteral("zed") : e;
@@ -681,7 +693,7 @@ void Store::build() {
         add(s);
     }
     add(commandSetting("appearance.barBackground", "bar", "Bar background", strings({"opaque", "glassy", "none"}),
-        [this] { return shellGet("bar.background", "opaque").toString(); },
+        [this] { return shellGet("bar.background", "none").toString(); },
         [this](const QString &v) { return runOk("omarchy-bar", {"background", v}); }));
 
     // ---- Wallpaper (background picker is a list + action) -------------------------------
@@ -701,14 +713,26 @@ void Store::build() {
     add(commandSetting("desktop.dockPosition", "desktop", "Dock position", strings({"bottom", "left", "right", "top"}),
         [this] { return shellGet("dock.position", "bottom").toString(); },
         [this](const QString &v) { return runOk("omarchy-dock", {"position", v}); }));
-    {
-        Setting s;
-        s.id = "desktop.dockAutohide"; s.pane = "desktop"; s.type = "bool"; s.label = "Automatically hide the dock";
-        s.read = [this] { return QVariant(shellGet("dock.autohide", false).toBool()); };
-        s.write = [this](const QVariant &v) { return runOk("omarchy-dock", {"autohide", v.toBool() ? "on" : "off"}); };
-        add(s);
-    }
-    add(commandSetting("desktop.layout", "desktop", "Window layout", strings({"dwindle", "scrolling", "floating"}),
+    add(commandSetting("desktop.dockVisibility", "desktop", "Dock visibility", strings({"always", "first-app", "hidden", "off"}),
+        [this] {
+            const QString live = output("omarchy-dock", {"visibility"});
+            if (!live.isEmpty())
+                return live;
+            const QString fromJson = shellGet("dock.visibility", "").toString();
+            if (!fromJson.isEmpty())
+                return fromJson;
+            return shellGet("dock.autohide", false).toBool() ? QStringLiteral("hidden") : QStringLiteral("first-app");
+        },
+        [this](const QString &v) { return runOk("omarchy-dock", {"visibility", v}, 10000); }));
+    add(commandSetting("desktop.dockBackground", "desktop", "Dock background", strings({"auto", "glassy", "none"}),
+        [this] {
+            const QString live = output("omarchy-dock", {"background"});
+            if (!live.isEmpty())
+                return live;
+            return shellGet("dock.background", "auto").toString();
+        },
+        [this](const QString &v) { return runOk("omarchy-dock", {"background", v}, 10000); }));
+    add(commandSetting("desktop.layout", "desktop", "Window layout", strings({"dwindle", "floating", "scrolling"}),
         [this] { return output("omarchy-hyprland-workspace-layout-default", {}); },
         [this](const QString &v) { return runOk("omarchy-hyprland-workspace-layout-default", {v}, 10000); }));
     {
@@ -902,14 +926,15 @@ void Store::build() {
     }
     {
         Setting s;
-        s.id = "trackpad.swipeWorkspaces"; s.pane = "pointer"; s.type = "bool"; s.label = "Swipe between workspaces";
-        s.read = [this] { return QVariant(managedState().value("gestures").toObject().value("workspaceSwipe").toBool()); };
+        s.id = "trackpad.gestures"; s.pane = "pointer"; s.type = "bool"; s.label = "Touchpad gestures";
+        s.read = [this] { return QVariant(!managedState().value("gestures").toObject().value("disableDefaults").toBool()); };
         s.write = [this](const QVariant &v) {
             QMutexLocker lock(&m_stateLock);
             QJsonObject state = managedState();
-            QJsonObject gestures = state.value("gestures").toObject();
-            gestures.insert("workspaceSwipe", v.toBool());
-            state.insert("gestures", gestures);
+            if (v.toBool())
+                state.remove("gestures");
+            else
+                state.insert("gestures", QJsonObject{{"disableDefaults", true}});
             return applyState(state);
         };
         add(s);
@@ -923,11 +948,11 @@ void Store::build() {
 
 QStringList Store::listNames() const {
     return {"capabilities", "about", "battery", "updates", "wifi", "wifiScan", "bluetooth", "sinks", "sources", "monitors",
-            "themes", "backgrounds", "fonts", "languages", "timezones", "keyboardLayouts", "keybindings",
+            "themes", "iconSets", "backgrounds", "fonts", "languages", "regionFormats", "timezones", "keyboardLayouts", "keybindings",
             "powerProfiles", "vpn", "plugins", "pluginUpdates", "bar", "apps", "fileTypes", "webapps", "dock",
             "wifiBand", "power", "crashMutes", "shortcuts", "loginItems", "windowRules", "firewall", "printers",
             "storage", "homeUsage", "snapshots", "managed", "menuSearch",
-            "security", "system", "branding", "bootScreens", "menu", "hardware", "reminders", "fontCatalog", "menuCustom", "software", "defaultApps", "appimages", "appimageUpdates", "sync", "syncPreview", "configFiles",
+            "security", "system", "branding", "menu", "hardware", "reminders", "fontCatalog", "menuCustom", "software", "defaultApps", "appimages", "appimageUpdates", "sync", "syncPreview", "configFiles",
             "hooks", "keyboardModels", "keyboardVariants", "weather", "editors"};
 }
 
@@ -1013,6 +1038,20 @@ QVariant Store::listConfigFiles() const {
     return out;
 }
 
+static QString systemBatteryDir() {
+    const QDir dir("/sys/class/power_supply");
+    for (const QString &name : dir.entryList(QDir::NoDotAndDotDot | QDir::AllEntries, QDir::Name)) {
+        const QString path = dir.filePath(name);
+        if (readFile(path + "/type").trimmed() != "Battery")
+            continue;
+        if (readFile(path + "/scope").trimmed() == "Device")
+            continue;
+        return path;
+    }
+    const QStringList bats = dir.entryList({"BAT*"}, QDir::AllEntries, QDir::Name);
+    return bats.isEmpty() ? QString() : dir.filePath(bats.first());
+}
+
 QVariant Store::list(const QString &name) {
     if (name == "capabilities") {
         const QString devices = output("nmcli", {"-t", "-f", "TYPE", "device"});
@@ -1026,7 +1065,7 @@ QVariant Store::list(const QString &name) {
         return entry({{"wifi", devices.split('\n').contains("wifi")},
                       {"bluetooth", !QDir("/sys/class/bluetooth").entryList(QDir::NoDotAndDotDot | QDir::AllEntries).isEmpty()},
                       {"backlight", !QDir("/sys/class/backlight").entryList(QDir::NoDotAndDotDot | QDir::AllEntries).isEmpty()},
-                      {"battery", !QDir("/sys/class/power_supply").entryList({"BAT*"}, QDir::AllEntries).isEmpty()},
+                      {"battery", !systemBatteryDir().isEmpty()},
                       {"touchpad", touchpad}, {"hyprland", m_paths.hyprland}});
     }
     if (name == "about") {
@@ -1063,12 +1102,41 @@ QVariant Store::list(const QString &name) {
                       {"uptimeSeconds", uptime}});
     }
     if (name == "battery") {
-        const QStringList batteries = QDir("/sys/class/power_supply").entryList({"BAT*"}, QDir::AllEntries);
-        if (batteries.isEmpty())
-            return QVariantMap();
-        const QString dir = "/sys/class/power_supply/" + batteries.first();
-        return entry({{"percent", readFile(dir + "/capacity").trimmed().toInt()},
-                      {"status", readFile(dir + "/status").trimmed()}});
+        const QString dir = systemBatteryDir();
+        QVariantMap out;
+        if (!dir.isEmpty()) {
+            out["percent"] = readFile(dir + "/capacity").trimmed().toInt();
+            out["status"] = readFile(dir + "/status").trimmed();
+            auto sysfsDouble = [&dir](const QString &file) {
+                bool ok = false;
+                const double v = readFile(dir + "/" + file).trimmed().toDouble(&ok);
+                return ok && v > 0 ? v : 0.0;
+            };
+            double full = sysfsDouble("energy_full"), design = sysfsDouble("energy_full_design");
+            if (full <= 0 || design <= 0) {
+                full = sysfsDouble("charge_full");
+                design = sysfsDouble("charge_full_design");
+            }
+            if (full > 0 && design > 0)
+                out["health"] = qBound(1, qRound(full * 100.0 / design), 100);
+            const int cycles = readFile(dir + "/cycle_count").trimmed().toInt();
+            if (cycles > 0)
+                out["cycles"] = cycles;
+        }
+        for (const QString &line : output("omarchy-battery-limit", {"status", "--shell"}, 5000).split('\n', Qt::SkipEmptyParts)) {
+            const QString key = line.section('\t', 0, 0), val = line.section('\t', 1).trimmed();
+            if (key == "supported")
+                out["limitSupported"] = val == "1";
+            else if (key == "state")
+                out["limitState"] = val;
+            else if (key == "mode")
+                out["limitMode"] = val;
+            else if (key == "end" && val.toInt() > 0)
+                out["limitEnd"] = val.toInt();
+            else if (key == "start" && val.toInt() > 0)
+                out["limitStart"] = val.toInt();
+        }
+        return out;
     }
     if (name == "updates") {
         const ProcResult r = run("omarchy-update-available", {}, 60000);
@@ -1236,6 +1304,15 @@ QVariant Store::list(const QString &name) {
         }
         return out;
     }
+    if (name == "regionFormats") {
+        QVariantList out;
+        for (const QString &line : output("omarchy-region-formats", {"list"}).split('\n', Qt::SkipEmptyParts)) {
+            const QStringList f = line.split('\t');
+            if (f.size() >= 2)
+                out << entry({{"code", f[0]}, {"name", f[1]}, {"sample", f.value(2)}});
+        }
+        return out;
+    }
     if (name == "timezones") {
         QVariantList out;
         for (const QString &tz : output("timedatectl", {"list-timezones"}, 10000).split('\n', Qt::SkipEmptyParts))
@@ -1253,9 +1330,9 @@ QVariant Store::list(const QString &name) {
                                   "snapshots", "managed", "menuSearch"};
     if (more.contains(name))
         return listMore(name);
-    if (QStringList{"security", "system", "branding", "bootScreens", "hardware", "reminders", "fontCatalog"}.contains(name))
+    if (QStringList{"security", "system", "branding", "hardware", "reminders", "fontCatalog"}.contains(name))
         return listSystem(name);
-    if (QStringList{"hooks", "keyboardModels", "keyboardVariants", "weather", "editors"}.contains(name))
+    if (QStringList{"hooks", "keyboardModels", "keyboardVariants", "weather", "editors", "iconSets"}.contains(name))
         return listOmarchy(name);
     if (name == "sync")
         return listSync();
@@ -1299,14 +1376,17 @@ QVariant Store::list(const QString &name) {
 // --- Actions ------------------------------------------------------------------------------
 
 QString Store::launchInTerminal(const QString &id) {
+    // Fingerprint setup opens its own full-screen shell panel in Omarchy 4.6,
+    // and opens a floating terminal itself if the panel isn't available.
+    if (id == "fingerprint")
+        return launch("omarchy-setup-security-fingerprint", {});
     // Interactive setup runs in a floating terminal, the way Omarchy's own
     // menus do it, so prompts and passwords stay in a real terminal.
     static const QMap<QString, QStringList> commands{
         {"update", {"omarchy-update"}},
-        {"fingerprint", {"omarchy-setup-security-fingerprint"}},
         {"fido2", {"omarchy-setup-security-fido2"}},
         {"sshAgent", {"omarchy-setup-security-ssh-agent"}},
-        {"password", {"passwd"}},
+        {"password", {"omarchy-drive-password", "--login"}},
         {"drivePassword", {"omarchy-drive-password"}},
         {"inputMethods", {"omarchy-setup-input"}},
         {"firmware", {"omarchy-update-firmware"}},
@@ -1640,7 +1720,8 @@ QString Store::act(const QString &action, const QVariantList &args) {
         return actVpn(action, args);
     if (action.startsWith("plugin.") && action != "plugin.clone")
         return actPlugin(action, args);
-    if (action == "bar.setOption" || action == "weather.location" || action == "folder.choose" || action.startsWith("hook."))
+    if (action == "bar.setOption" || action == "weather.location" || action == "folder.choose"
+        || action.startsWith("hook.") || action.startsWith("icons."))
         return actOmarchy(action, args);
     if (action.startsWith("bar."))
         return actBar(action, args);
@@ -1708,14 +1789,16 @@ QString Store::act(const QString &action, const QVariantList &args) {
         // A fixed command line with the path passed as an argument. Compose
         // sequences take effect once the compose daemon reads them again.
         if (a0 == "xcompose")
-            return launch("bash", {"-c", "omarchy-launch-config-editor \"$1\" && omarchy-restart-xcompose", "bash", path});
-        return launch("omarchy-launch-config-editor", {path});
+            return launch("bash", {"-c", "omarchy-launch-editor \"$1\" && omarchy-restart-xcompose", "bash", path});
+        return launch("omarchy-launch-editor", {path});
     }
 
     if (action == "hypr.reset")
         return resetHypr(a0);
     if (action == "system.lock")
         return runOk("omarchy-system-lock", {}, 5000);
+    if (action == "system.firmware")
+        return runOk("omarchy-system", {"firmware"}, 10000);
     if (action == "notifications.test")
         return runOk("omarchy-notification-send", {"-g", "󰂚", "Settings", "This is how notifications look."}, 5000);
     if (action == "about.open")

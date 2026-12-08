@@ -14,6 +14,7 @@ SettingsPage {
     pollMs: 30000
 
     readonly property var battery: backend.lists.battery || ({})
+    readonly property bool hasLimitPercent: battery.limitMode !== "firmware" && !!battery.limitEnd
     readonly property var profileNames: ({
         "power-saver": qsTr("Low Power"),
         "balanced": qsTr("Balanced"),
@@ -23,6 +24,11 @@ SettingsPage {
     SettingsGroup {
         visible: battery.percent !== undefined
         title: qsTr("Battery")
+        footer: battery.limitSupported
+                ? (page.hasLimitPercent
+                   ? qsTr("Limiting charge to %1% slows battery wear when you stay plugged in.").arg(battery.limitEnd)
+                   : qsTr("Limiting battery charge slows wear when you stay plugged in."))
+                : ""
         InfoRow {
             label: qsTr("Charge")
             value: battery.percent !== undefined ? qsTr("%1%").arg(Number(battery.percent).toLocaleString(Qt.locale(), 'f', 0)) : ""
@@ -31,6 +37,32 @@ SettingsPage {
             label: qsTr("Status")
             value: ({ "Charging": qsTr("Charging"), "Discharging": qsTr("On battery"), "Full": qsTr("Fully charged"),
                       "Not charging": qsTr("Not charging") })[battery.status] || battery.status || ""
+        }
+        InfoRow {
+            visible: battery.health !== undefined
+            label: qsTr("Health")
+            value: battery.health !== undefined ? qsTr("%1%").arg(Number(battery.health).toLocaleString(Qt.locale(), 'f', 0)) : ""
+        }
+        InfoRow {
+            visible: battery.cycles !== undefined
+            label: qsTr("Charge cycles")
+            value: battery.cycles !== undefined ? Number(battery.cycles).toLocaleString(Qt.locale(), 'f', 0) : ""
+        }
+        ChoiceRow {
+            visible: battery.limitSupported === true
+            setting: "power.chargeLimit"
+            label: qsTr("Charging limit")
+            sublabel: backend.values["power.chargeLimit"] === "once"
+                      ? (page.hasLimitPercent
+                         ? qsTr("Topping up to 100% this time; returns to %1% after unplugging").arg(battery.limitEnd)
+                         : qsTr("Topping up to 100% this time; returns to the limit after unplugging"))
+                      : ""
+            menuWidth: ui.s(240)
+            options: [
+                { value: "off", text: qsTr("Charge to 100%") },
+                { value: "on", text: page.hasLimitPercent ? qsTr("Limit to %1%").arg(battery.limitEnd) : qsTr("On") },
+                { value: "once", text: qsTr("Top up to 100% once") }
+            ]
         }
     }
 

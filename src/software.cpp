@@ -22,9 +22,17 @@ static QString tr(const char *text) { return QCoreApplication::translate("Store"
 namespace {
 
 // Sections of Install and Remove listed as apps, in the order shown.
-const QStringList categories{"browser", "ai", "agent", "service", "editor", "terminal", "gaming", "development", "dictation"};
+const QStringList categories{"browser", "ai", "agent", "cli", "service", "editor", "terminal", "gaming", "development", "dictation"};
 // Leaves at the top of Install and Remove that open a picker or a tool.
 const QStringList tools{"package", "aur", "tui", "windows", "preinstalls"};
+
+// Maps a menu name under install.ai.cli.<name> to omarchy-default-agent's id.
+QString agentId(const QString &menuName) {
+    static const QHash<QString, QString> names{
+        {"antigravity", "agy"}, {"cursor", "cursor-agent"}, {"deepseek", "dsh"},
+        {"minimax", "mcode"}, {"oh-my-pi", "omp"}};
+    return names.value(menuName, menuName);
+}
 
 QString shellQuote(const QString &s) {
     return "'" + QString(s).replace("'", "'\\''") + "'";
@@ -77,8 +85,9 @@ QList<QVariantMap> Store::softwareItems(bool evaluate) {
     auto hasAction = [&](const QString &id) { return !entry(id).value("action").toString().isEmpty(); };
 
     // Each item by its key: the path under install./remove. ("browser.zen"),
-    // or "dictation.voxtype" and "agent.claude", whose installs live under
-    // Setup's default dictation and agent, which install what's missing.
+    // with install.ai.desktop.* flattened under ai.*, install.ai.cli.* split
+    // into agent.* (and ai.ollama), and setup.default.dictation.* (plus
+    // legacy setup.default.agent.* when present).
     QMap<QString, QPair<QString, QString>> found;  // key -> install id, remove id
     for (auto it = menu.begin(); it != menu.end(); ++it) {
         const QString id = it.key();
@@ -86,7 +95,19 @@ QList<QVariantMap> Store::softwareItems(bool evaluate) {
             continue;
         QString key;
         bool install = true;
-        if (id.startsWith("install.")) {
+        if (id.startsWith("install.ai.desktop.")) {
+            key = "ai." + id.mid(19);
+        } else if (id.startsWith("remove.ai.desktop.")) {
+            key = "ai." + id.mid(18);
+            install = false;
+        } else if (id.startsWith("install.ai.cli.")) {
+            const QString name = id.mid(15);
+            key = name == "ollama" ? QStringLiteral("ai.ollama") : "agent." + agentId(name);
+        } else if (id.startsWith("remove.ai.cli.")) {
+            const QString name = id.mid(14);
+            key = name == "ollama" ? QStringLiteral("ai.ollama") : "agent." + agentId(name);
+            install = false;
+        } else if (id.startsWith("install.")) {
             key = id.mid(8);
         } else if (id.startsWith("remove.")) {
             key = id.mid(7);
@@ -101,7 +122,13 @@ QList<QVariantMap> Store::softwareItems(bool evaluate) {
         if (!categories.contains(key.section('.', 0, 0)) && !tools.contains(key))
             continue;
         auto &pair = found[key];
-        (install ? pair.first : pair.second) = id;
+        // Prefer install.ai.cli.* over legacy setup.default.agent.* if both exist.
+        if (install) {
+            if (pair.first.isEmpty() || !id.startsWith("setup.default.agent."))
+                pair.first = id;
+        } else {
+            pair.second = id;
+        }
     }
 
     // The terminal and editor in use are never removed; the browser only
@@ -125,14 +152,14 @@ QList<QVariantMap> Store::softwareItems(bool evaluate) {
         const bool isTool = tools.contains(key);
         const QString category = isTool ? QStringLiteral("tools") : key.section('.', 0, 0);
         const QString name = key.section('.', -1);
-        // Hermes and OpenClaw are installed with their desktop apps (their
-        // agent_installer in omarchy-default-agent), which the menu removes;
-        // Settings removes the agents mise installed. Claude and Amp also
-        // have desktop apps, but those aren't where their agents come from.
+        const bool legacyAgent = installId.startsWith("setup.default.agent.");
+        // Legacy setup.default.agent.* installs Hermes and OpenClaw with their
+        // desktop apps, and Settings removes the agents mise installed. Under
+        // Omarchy 4.6, install.ai.cli.* carries its own remove.ai.cli.* entry.
         static const QStringList withApp{"hermes", "openclaw"};
-        if (category == "agent" && removeId.isEmpty() && withApp.contains(name) && hasAction("remove.ai." + name))
+        if (legacyAgent && removeId.isEmpty() && withApp.contains(name) && hasAction("remove.ai." + name))
             removeId = "remove.ai." + name;
-        const bool agentDrop = category == "agent" && removeId.isEmpty();
+        const bool agentDrop = legacyAgent && removeId.isEmpty();
 
         QString label = (installId.isEmpty() ? out : in).value("label").toString();
         // Node.js sits under JavaScript in the menu; here the list is flat.
@@ -147,11 +174,13 @@ QList<QVariantMap> Store::softwareItems(bool evaluate) {
         for (const QString &c : {in.value("disabled").toString(), out.value("when").toString()})
             if (!c.isEmpty())
                 installedIf << c;
-        // The agent menu marks only the default; the script knows the rest.
-        if (category == "agent")
+        // Legacy setup.default.agent.* marks only the default; the script knows the rest.
+        if (legacyAgent)
             installedIf = QStringList{agentPresent(name)};
         const auto pkg = pkgPresent.match(in.value("disabled").toString().trimmed());
         const QString package = pkg.hasMatch() ? pkg.captured(1) : QString();
+        // Items like Game Vibes can install another entry even when one is already present.
+        const bool repeatable = !isTool && installId.startsWith("install.") && in.value("disabled").toString().isEmpty() && !removeId.isEmpty();
 
         bool isDefault = false;
         QString defaultKind;
@@ -172,6 +201,7 @@ QList<QVariantMap> Store::softwareItems(bool evaluate) {
                          {"iconFont", (installId.isEmpty() ? out : in).value("iconFont").toString()},
                          {"installId", installId}, {"removeId", removeId}, {"package", package},
                          {"dropRemove", agentDrop || (removeId.isEmpty() && !package.isEmpty() && !isDefault)},
+                         {"repeatable", repeatable},
                          {"isDefault", isDefault}, {"defaultKind", defaultKind},
                          {"known", !installedIf.isEmpty()}, {"available", true}, {"installed", false}};
         items << item;
@@ -227,9 +257,9 @@ QVariant Store::listDefaultApps() {
     static const QList<QPair<QString, Choices>> kinds{
         {"browser", {{"chromium", "chromium"}, {"chrome", "google-chrome-stable"}, {"brave", "brave"},
                      {"brave-origin", "brave-origin"}, {"edge", "microsoft-edge-stable"}, {"firefox", "firefox"},
-                     {"zen", "zen-browser"}}},
+                     {"zen", "zen-browser"}, {"ladybird", "ladybird"}}},
         {"terminal", {{"alacritty", "alacritty"}, {"foot", "foot"}, {"ghostty", "ghostty"}, {"kitty", "kitty"}}},
-        {"editor", {{"nvim", "nvim"}, {"code", "code"}, {"cursor", "cursor"}, {"zed", "zeditor"},
+        {"editor", {{"plain", "plain"}, {"nvim", "nvim"}, {"code", "code"}, {"cursor", "cursor"}, {"zed", "zeditor"},
                     {"sublime_text", "subl"}, {"helix", "helix"}, {"vim", "vim"}, {"emacs", "emacs"}}}};
     QVariantMap out;
     for (const auto &[kind, choices] : kinds) {
@@ -239,6 +269,23 @@ QVariant Store::listDefaultApps() {
                 installed << value;
         out.insert(kind, installed);
     }
+    // Coding agents include built-in ones (local, pi) and runtimes/packages;
+    // omarchy-default-agent --installed knows every one of them.
+    static const QStringList agentOrder{"local", "pi", "omp", "opencode", "ori", "claude", "codex", "grok", "openclaw",
+                                        "agy", "hermes", "copilot", "crush", "cursor-agent", "muse", "kimi", "qwen",
+                                        "dsh", "mcode", "freebuff", "kilo", "devin", "amp"};
+    QStringList checks;
+    for (const QString &a : agentOrder)
+        checks << QStringLiteral("{ omarchy-default-agent --installed %1 >/dev/null 2>&1 && echo %1; } &").arg(shellQuote(a));
+    QSet<QString> present;
+    for (const QString &line : run("bash", {"-c", checks.join('\n') + "\nwait\n"}, 15000).text().split('\n'))
+        if (!line.trimmed().isEmpty())
+            present.insert(line.trimmed());
+    QVariantList installedAgents;
+    for (const QString &a : agentOrder)
+        if (present.contains(a))
+            installedAgents << a;
+    out.insert("agent", installedAgents);
     return out;
 }
 

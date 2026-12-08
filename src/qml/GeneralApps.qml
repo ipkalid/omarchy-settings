@@ -12,8 +12,8 @@ SettingsPage {
     })
 
     // Every menu lists only what's installed; Apps installs the rest. The
-    // browser, terminal, and editor are installed when the command Omarchy
-    // checks for is there, the agents and dictation as the Apps pane finds.
+    // browser, terminal, editor, and coding agent come from defaultApps, and
+    // dictation from the Apps pane.
     readonly property var commands: backend.lists.defaultApps || ({})
     function installedOf(kind, options) {
         const have = page.commands[kind] || []
@@ -31,7 +31,8 @@ SettingsPage {
             options: page.installedOf("browser", [
                 { value: "chromium", text: "Chromium" }, { value: "chrome", text: "Google Chrome" },
                 { value: "brave", text: "Brave" }, { value: "brave-origin", text: "Brave Origin" },
-                { value: "edge", text: "Microsoft Edge" }, { value: "firefox", text: "Firefox" }, { value: "zen", text: "Zen" }
+                { value: "edge", text: "Microsoft Edge" }, { value: "firefox", text: "Firefox" },
+                { value: "zen", text: "Zen" }, { value: "ladybird", text: "Ladybird" }
             ])
         }
         ChoiceRow {
@@ -46,9 +47,9 @@ SettingsPage {
             setting: "general.editor"
             label: qsTr("Text editor")
             options: page.installedOf("editor", [
-                { value: "nvim", text: "Neovim" }, { value: "code", text: "VS Code" }, { value: "cursor", text: "Cursor" },
-                { value: "zed", text: "Zed" }, { value: "sublime_text", text: "Sublime Text" }, { value: "helix", text: "Helix" },
-                { value: "vim", text: "Vim" }, { value: "emacs", text: "Emacs" }
+                { value: "plain", text: "Plain" }, { value: "nvim", text: "Neovim" }, { value: "code", text: "VS Code" },
+                { value: "cursor", text: "Grok Build" }, { value: "zed", text: "Zed" }, { value: "sublime_text", text: "Sublime Text" },
+                { value: "helix", text: "Helix" }, { value: "vim", text: "Vim" }, { value: "emacs", text: "Emacs" }
             ])
         }
     }
@@ -60,7 +61,19 @@ SettingsPage {
             setting: "general.agent"
             label: qsTr("Coding agent")
             menuWidth: Math.round(220 * ui.scale)
-            options: page.installedIn("agent")
+            options: page.installedOf("agent", [
+                { value: "local", text: qsTr("Local model") }, { value: "pi", text: "Pi" },
+                { value: "omp", text: "Oh My Pi" }, { value: "opencode", text: "OpenCode" },
+                { value: "ori", text: "Ori" }, { value: "claude", text: "Claude Code" },
+                { value: "codex", text: "Codex" }, { value: "grok", text: "Grok Build" },
+                { value: "openclaw", text: "OpenClaw" }, { value: "agy", text: "Antigravity" },
+                { value: "hermes", text: "Hermes" }, { value: "copilot", text: "GitHub Copilot" },
+                { value: "crush", text: "Crush" }, { value: "cursor-agent", text: "Cursor CLI" },
+                { value: "muse", text: "Muse Code" }, { value: "kimi", text: "Kimi Code" },
+                { value: "qwen", text: "Qwen Code" }, { value: "dsh", text: "DeepSeek Harness" },
+                { value: "mcode", text: "MiniMax Code" }, { value: "freebuff", text: "Freebuff" },
+                { value: "kilo", text: "Kilo" }, { value: "devin", text: "Devin" }, { value: "amp", text: "Amp" }
+            ])
         }
         ChoiceRow {
             setting: "general.dictation"

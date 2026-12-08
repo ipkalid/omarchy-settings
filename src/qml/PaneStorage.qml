@@ -13,6 +13,7 @@ SettingsPage {
     lists: ["storage"]
 
     readonly property var storage: backend.lists.storage || ({})
+    readonly property bool systemdBoot: storage.bootBackend === "systemd-boot"
     readonly property var system: (storage.volumes || []).find(v => v.path === "/")
     readonly property var home: backend.lists.homeUsage
     readonly property var snapshots: backend.lists.snapshots
@@ -106,7 +107,19 @@ SettingsPage {
     SettingsGroup {
         visible: page.storage.snapper === true
         title: qsTr("Snapshots")
-        footer: qsTr("Snapshots of the system are taken before updates, so a bad one can be undone from the boot menu. Seeing and making them asks for your password.")
+        footer: page.systemdBoot
+                ? qsTr("Snapshots of the system are taken before updates. Boot into one to check it, or restore it to roll back.")
+                : qsTr("Snapshots of the system are taken before updates, so a bad one can be undone from the boot menu. Seeing and making them asks for your password.")
+        ButtonRow {
+            visible: page.systemdBoot && !!page.storage.bootedSnapshot
+            label: qsTr("Running from snapshot %1").arg(page.storage.bootedSnapshot || "")
+            sublabel: qsTr("Make this snapshot the system you boot normally")
+            glyph: "\u{F0450}"
+            tint: ui.accent
+            text: qsTr("Restore This Snapshot…")
+            highlighted: true
+            onClicked: { snapshotDialog.mode = "restoreCurrent"; snapshotDialog.number = page.storage.bootedSnapshot || ""; snapshotDialog.open() }
+        }
         ButtonRow {
             label: page.snapshots ? (page.snapshots.ok ? qsTr("%n snapshots", "", page.snapshots.snapshots.length) : page.snapshots.error)
                                   : qsTr("System snapshots")
@@ -116,11 +129,35 @@ SettingsPage {
         }
         Repeater {
             model: page.snapshots && page.snapshots.ok ? page.snapshots.snapshots.slice(0, 15) : []
-            delegate: InfoRow {
+            delegate: SettingRow {
+                id: snapRow
                 required property var modelData
                 label: modelData.description || qsTr("Snapshot %1").arg(modelData.number)
+                sublabel: modelData.bootable ? modelData.date : ""
                 glyph: "\u{F02DA}"
-                value: modelData.date
+                Text {
+                    visible: !snapRow.modelData.bootable
+                    text: snapRow.modelData.date || ""
+                    color: ui.muted
+                    font.family: ui.font
+                    font.pixelSize: ui.body
+                    anchors.verticalCenter: parent.verticalCenter
+                    textFormat: Text.PlainText
+                }
+                OmaButton {
+                    visible: !!snapRow.modelData.bootable
+                    text: qsTr("Boot…")
+                    bordered: false
+                    anchors.verticalCenter: parent.verticalCenter
+                    onClicked: { snapshotDialog.mode = "boot"; snapshotDialog.number = String(snapRow.modelData.number); snapshotDialog.open() }
+                }
+                OmaButton {
+                    visible: !!snapRow.modelData.bootable
+                    text: qsTr("Restore…")
+                    bordered: false
+                    anchors.verticalCenter: parent.verticalCenter
+                    onClicked: { snapshotDialog.mode = "restore"; snapshotDialog.number = String(snapRow.modelData.number); snapshotDialog.open() }
+                }
             }
         }
         ButtonRow {
@@ -128,6 +165,30 @@ SettingsPage {
             text: qsTr("Take Snapshot")
             busy: backend.busy.indexOf("snapshot.create") >= 0
             onClicked: backend.act("snapshot.create", [], page.snapshots ? ["snapshots"] : [])
+        }
+    }
+
+    OmaDialog {
+        id: snapshotDialog
+        property string mode: "boot"
+        property string number: ""
+        title: mode === "boot" ? qsTr("Boot snapshot %1 next?").arg(number)
+               : qsTr("Restore snapshot %1?").arg(number)
+        acceptText: mode === "boot" ? qsTr("Boot Next") : qsTr("Restore")
+        onAccepted: backend.act("launch", [mode === "boot" ? "snapshotBoot:" + number
+                                           : mode === "restoreCurrent" ? "snapshotRestoreCurrent"
+                                           : "snapshotRestore:" + number], ["snapshots"])
+        Text {
+            Layout.fillWidth: true
+            text: snapshotDialog.mode === "boot"
+                  ? qsTr("A terminal opens to arm this snapshot for your next reboot, so you can try it without changing your default system. It asks for your password.")
+                  : qsTr("A terminal opens to make snapshot %1 the default system you boot into. Your files in /home stay as they are. It asks for your password.").arg(snapshotDialog.number)
+            horizontalAlignment: Text.AlignLeft
+            color: ui.muted
+            font.family: ui.font
+            font.pixelSize: ui.small
+            wrapMode: Text.Wrap
+            textFormat: Text.PlainText
         }
     }
 }

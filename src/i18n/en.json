@@ -47,6 +47,10 @@
     "one": "%n hour",
     "other": "%n hours"
   },
+  "%n icon sets installed": {
+    "one": "%n icon set installed",
+    "other": "%n icon sets installed"
+  },
   "%n in Downloads": {
     "one": "%n in Downloads",
     "other": "%n in Downloads"

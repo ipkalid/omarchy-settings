@@ -91,6 +91,20 @@ SettingsPage {
             onClicked: backend.act("launch", ["themeUpdate"])
         }
         ButtonRow {
+            visible: (backend.lists.system || {}).iconExtras === true
+            label: qsTr("Icon sets you installed")
+            sublabel: qsTr("Get the latest versions from where they came from")
+            text: qsTr("Update Icon Sets")
+            onClicked: backend.act("launch", ["iconsUpdate"])
+        }
+        ButtonRow {
+            visible: (backend.lists.system || {}).gameExtras === true
+            label: qsTr("Game Vibes games you installed")
+            sublabel: qsTr("Get the latest versions from where they came from")
+            text: qsTr("Update Games")
+            onClicked: backend.act("launch", ["gamesUpdate"])
+        }
+        ButtonRow {
             label: qsTr("Clock")
             sublabel: qsTr("If the time is off, sync it with the internet again")
             text: qsTr("Fix the Time")

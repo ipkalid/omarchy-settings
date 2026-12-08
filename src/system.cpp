@@ -1,6 +1,6 @@
-// Branding and the boot screen, default tools, security setup, and
-// troubleshooting: mostly Omarchy's own setup commands, with the state
-// each one leaves behind read back so the window can show it.
+// Branding, default tools, security setup, and troubleshooting: mostly
+// Omarchy's own setup commands, with the state each one leaves behind read
+// back so the window can show it.
 
 #include "store.h"
 
@@ -34,9 +34,9 @@ static QVariantList asVariants(const QStringList &list) {
     return out;
 }
 
-static const QStringList agents{"pi", "omp", "opencode", "ori", "claude", "codex", "grok", "openclaw", "agy", "hermes",
-                                "copilot", "crush", "cursor-agent", "muse", "kimi", "qwen", "dsh", "mcode", "kiro-cli",
-                                "freebuff", "kilo", "devin", "amp", "commandcode"};
+static const QStringList agents{"local", "pi", "omp", "opencode", "ori", "claude", "codex", "grok", "openclaw", "agy",
+                                "hermes", "copilot", "crush", "cursor-agent", "muse", "kimi", "qwen", "dsh", "mcode",
+                                "freebuff", "kilo", "devin", "amp"};
 
 void Store::buildSystem() {
     {
@@ -44,14 +44,15 @@ void Store::buildSystem() {
         s.id = "general.agent"; s.pane = "general"; s.type = "choice"; s.label = "Coding agent";
         s.choices = asVariants(agents);
         s.read = [this] { return QVariant(output("omarchy-default-agent", {})); };
-        // An agent that isn't installed is installed first, in a terminal.
-        s.write = [this](const QVariant &v) { return runOk("omarchy-default-agent", {v.toString()}, 20000); };
+        // --select sets the default without launching it; an uninstalled CLI
+        // agent is installed first in a terminal.
+        s.write = [this](const QVariant &v) { return runOk("omarchy-default-agent", {"--select", v.toString()}, 20000); };
         add(s);
     }
     {
         Setting s;
         s.id = "general.dictation"; s.pane = "general"; s.type = "choice"; s.label = "Dictation";
-        s.choices = asVariants({"superwhisper", "voxtype"});
+        s.choices = asVariants({"hex", "superwhisper", "voxtype"});
         s.read = [this] { return QVariant(output("omarchy-default-dictation", {})); };
         // Choosing one runs its installer in a terminal, which outlives us.
         s.write = [this](const QVariant &v) { return launch("omarchy-default-dictation", {v.toString()}); };
@@ -129,20 +130,16 @@ void Store::buildSystem() {
     }
 }
 
-// Why the firmware can't take a direct boot entry, by the same rules
-// omarchy-setup-direct-boot applies, or "" when it can.
-QString Store::directBootProblem() {
-    const QString vendor = readText("/sys/class/dmi/id/bios_vendor").toLower();
-    if (vendor.contains("american megatrends"))
-        return tr("This computer's firmware (American Megatrends) may not safely take a custom boot entry.");
-    if (vendor.contains("apple"))
-        return tr("Apple firmware uses its own boot manager.");
-    if (!run("efibootmgr", {}, 5000).ok())
-        return tr("This computer doesn't boot with UEFI, or efibootmgr can't reach it.");
-    return {};
+// A single-byte UEFI global boolean variable (4-byte attributes header + value).
+static bool readEfiBool(const QString &name) {
+    QFile f("/sys/firmware/efi/efivars/" + name + "-8be4df61-93ca-11d2-aa0d-00e098032b8c");
+    if (!f.open(QIODevice::ReadOnly))
+        return false;
+    const QByteArray bytes = f.read(5);
+    return bytes.size() == 5 && static_cast<unsigned char>(bytes[4]) == 1;
 }
 
-// The six Nerd Fonts Omarchy's menu offers to install: name, package, and
+// The Nerd Fonts Omarchy's menu offers to install: name, package, and
 // the family it switches to.
 static const QList<QStringList> &fontCatalog() {
     static const QList<QStringList> fonts{
@@ -152,6 +149,7 @@ static const QList<QStringList> &fontCatalog() {
         {"victor", "Victor Code", "ttf-victor-mono-nerd", "VictorMono Nerd Font"},
         {"bitstream", "Bitstream Vera Code", "ttf-bitstream-vera-mono-nerd", "BitstromWera Nerd Font"},
         {"iosevka", "Iosevka", "ttf-iosevka-nerd", "Iosevka Nerd Font Mono"},
+        {"maple", "Maple Mono CN", "maplemono-nf-cn-basic", "Maple Mono NF CN"},
     };
     return fonts;
 }
@@ -164,23 +162,44 @@ QVariant Store::listSystem(const QString &name) {
         // `id -Gn` with no user names the groups of this process.
         const bool dockerSudoless = !run("omarchy-sudo-docker", {"--configured"}).ok();
         const bool sessionHasDocker = output("id", {"-Gn"}).split(' ', Qt::SkipEmptyParts).contains("docker");
+        const QString bootBackend = output("omarchy-boot-backend", {});
+        const bool secureBootAvailable = run("omarchy-pkg-present", {"omarchy-boot-secure"}).ok()
+            && (bootBackend == "systemd-boot" || run("omarchy-boot-switch", {"--available"}).ok());
+        QString bootSwitchPhase;
+        for (const QString &line : readText("/var/lib/omarchy/boot/state").split('\n'))
+            if (line.startsWith("phase="))
+                bootSwitchPhase = line.mid(6).trimmed();
         return QVariantMap{
             {"sshd", output("systemctl", {"is-enabled", "sshd"}) == "enabled"},
             {"fingerprint", run("omarchy-pkg-present", {"fprintd"}).ok()},
+            {"fingerprintHardware", run("omarchy-hw-fingerprint", {}).ok()},
             {"fido2", run("omarchy-pkg-present", {"pam-u2f"}).ok()},
             {"docker", !QStandardPaths::findExecutable("docker").isEmpty()},
             {"dockerSudoless", dockerSudoless},
             {"dockerAfterRestart", dockerSudoless != sessionHasDocker},
             {"passwordlessSudo", run("omarchy-sudo-passwordless", {"--active"}, 5000).ok()},
-            {"directBoot", !output("omarchy-boot-direct", {"--number"}).isEmpty()},
-            {"directBootSupported", directBootProblem().isEmpty()},
-            {"directBootProblem", directBootProblem()}};
+            {"passwordlessLogin", run("omarchy-setup-security-passwordless-login", {"--active"}, 5000).ok()},
+            {"bootBackend", bootBackend},
+            {"secureBootAvailable", secureBootAvailable},
+            {"secureBoot", readEfiBool("SecureBoot")},
+            {"bootSwitchPhase", bootSwitchPhase}};
     }
     if (name == "system") {
+        bool gameExtras = false;
+        const QDir vibesDir(m_paths.home + "/Games/vibes");
+        for (const QString &entry : vibesDir.entryList(QDir::Dirs | QDir::NoDotAndDotDot))
+            if (QFileInfo(vibesDir.filePath(entry + "/.git")).isDir()) {
+                gameExtras = true;
+                break;
+            }
+        const QString region = output("omarchy-region", {});
         return QVariantMap{
             {"haptics", run("omarchy-hw-dell-xps-haptic-touchpad", {}).ok()
                             && !QStandardPaths::findExecutable("dell-xps-touchpad-haptics").isEmpty()},
             {"themeExtras", run("omarchy-theme-extras", {}).ok()},
+            {"iconExtras", run("omarchy-icons-extras", {}).ok()},
+            {"gameExtras", gameExtras},
+            {"region", region.isEmpty() ? QStringLiteral("global") : region},
             {"kernel", output("omarchy-kernel", {"get"})},
             {"kernels", output("omarchy-kernel", {"list"}).split('\n', Qt::SkipEmptyParts)}};
     }
@@ -190,7 +209,9 @@ QVariant Store::listSystem(const QString &name) {
             {"hybridGpu", run("omarchy-hw-hybrid-gpu", {}).ok()},
             {"hybridMode", readText("/etc/supergfxd.conf").contains("\"mode\": \"Hybrid\"")},
             {"wifiConnected", run("omarchy-network-wifi-connected", {}).ok()},
-            {"sshAgent", run("systemctl", {"--user", "-q", "is-enabled", "gcr-ssh-agent.socket"}).ok()}};
+            {"sshAgent", run("systemctl", {"--user", "-q", "is-enabled", "gcr-ssh-agent.socket"}).ok()},
+            {"keyboardTopRow", output("omarchy-device-keyboard-toprow", {})},
+            {"uefi", QFileInfo("/sys/firmware/efi").isDir()}};
     }
     if (name == "reminders")
         return QJsonDocument::fromJson(run("omarchy-reminder", {"show", "--json"}).out).object().toVariantMap();
@@ -204,23 +225,6 @@ QVariant Store::listSystem(const QString &name) {
     if (name == "branding") {
         return QVariantMap{{"about", readText(m_paths.config + "/omarchy/branding/about.txt")},
                            {"screensaver", readText(m_paths.config + "/omarchy/branding/screensaver.txt")}};
-    }
-    if (name == "bootScreens") {
-        // The disk-unlock screen can take any theme's look; each theme ships a
-        // preview of it.
-        QVariantList out;
-        const QString current = output("omarchy-plymouth-current", {});
-        auto preview = [this](const QString &slug) {
-            for (const QString &dir : {m_paths.config + "/omarchy/themes/" + slug, m_paths.omarchy + "/themes/" + slug})
-                if (QFileInfo::exists(dir + "/preview-unlock.png"))
-                    return "file://" + dir + "/preview-unlock.png";
-            return QString();
-        };
-        out << QVariantMap{{"name", "default"}, {"preview", "file://" + m_paths.omarchy + "/default/plymouth/preview-unlock.png"},
-                           {"current", current == "default" || current.isEmpty()}};
-        for (const QString &slug : output("omarchy-plymouth-list", {}, 10000).split('\n', Qt::SkipEmptyParts))
-            out << QVariantMap{{"name", slug}, {"preview", preview(slug)}, {"current", slug == current}};
-        return out;
     }
     return {};
 }
@@ -278,6 +282,8 @@ QString Store::actSystem(const QString &action, const QVariantList &args) {
     }
     if (action == "xcompose.edit")
         return act("edit", {"xcompose"});
+    if (action == "restart.browser")
+        return launch("omarchy-restart-browser", {});
     if (action == "restart.shell")
         return launch("omarchy-restart-shell", {});
     if (action == "restart.nightLight")
@@ -297,10 +303,14 @@ QStringList Store::terminalCommand(const QString &id) {
         {"dockerRemove", {"omarchy-remove-security-sudoless-docker"}},
         {"sudoPasswordless", {"omarchy-sudo-passwordless"}},
         {"sudoPasswordlessOff", {"omarchy-sudo-passwordless", "--disable"}},
-        {"directBoot", {"omarchy-setup-direct-boot"}},
+        {"passwordlessLogin", {"omarchy-setup-security-passwordless-login"}},
+        {"passwordlessLoginOff", {"omarchy-setup-security-passwordless-login", "--disable"}},
+        {"secureBoot", {"omarchy-setup-security-secure-boot"}},
         {"gitSetup", {"omarchy-setup-git"}},
         {"githubLogin", {"gh", "auth", "login", "--web", "--git-protocol", "https"}},
         {"themeUpdate", {"omarchy-theme-update"}},
+        {"iconsUpdate", {"omarchy-icons-update"}},
+        {"gamesUpdate", {"omarchy-games-vibes-update"}},
         {"timeSync", {"omarchy-update-time"}},
         {"restartAudio", {"omarchy-restart-audio"}},
         {"restartWifi", {"omarchy-restart-wifi"}},
@@ -308,10 +318,11 @@ QStringList Store::terminalCommand(const QString &id) {
         {"restartTrackpad", {"omarchy-restart-trackpad"}},
         {"refreshHyprland", {"omarchy-refresh-hyprland"}},
         {"refreshShell", {"omarchy-refresh-shell"}},
+        {"refreshDock", {"omarchy-refresh-dock"}},
         {"refreshHyprsunset", {"omarchy-refresh-hyprsunset"}},
-        {"refreshPlymouth", {"omarchy-refresh-plymouth"}},
         {"refreshTmux", {"omarchy-refresh-tmux"}},
-        {"plymouthReset", {"omarchy-plymouth-reset"}},
+        {"rollcall", {"omarchy-rollcall"}},
+        {"snapshotRestoreCurrent", {"omarchy-snapshot", "restore"}},
         {"factoryReset", {"omarchy-system-factory-reset"}},
         {"hybridGpu", {"omarchy-toggle-hybrid-gpu"}},
         {"sshAgentRemove", {"omarchy-remove-service-ssh-agent"}},
@@ -321,8 +332,15 @@ QStringList Store::terminalCommand(const QString &id) {
     const QString kind = id.section(':', 0, 0), value = id.section(':', 1);
     if (kind == "kernel" && output("omarchy-kernel", {"list"}).split('\n').contains(value))
         return {"omarchy-kernel", "set", value};
-    if (kind == "bootScreen" && output("omarchy-plymouth-list", {}, 10000).split('\n').contains(value))
-        return {"omarchy-plymouth-set-by-theme", value};
+    if (kind == "region" && (value == "global" || value == "cn"))
+        return {"omarchy-region-set", value};
+    if (kind == "topRow" && (value == "mediakeys" || value == "fnkeys"))
+        return {"omarchy-device-keyboard-toprow", value};
+    static const QRegularExpression digits("^[0-9]+$");
+    if (kind == "snapshotBoot" && digits.match(value).hasMatch())
+        return {"omarchy-snapshot", "boot", value};
+    if (kind == "snapshotRestore" && digits.match(value).hasMatch())
+        return {"omarchy-snapshot", "restore", value};
     if (kind == "font")
         for (const QStringList &f : fontCatalog())
             if (f[0] == value)
@@ -744,7 +762,8 @@ static const QHash<QString, QVariant> &omarchyDefaults() {
         {"appearance.corners", "theme"}, {"appearance.transparency", "transparent"}, {"appearance.animations", true},
         {"appearance.font", "JetBrainsMono Nerd Font"}, {"appearance.textSize", 12}, {"fonts.cjk", "default"},
         {"desktop.barVisible", true}, {"bar.batteryPercentage", false},
-        {"desktop.dockPosition", "bottom"}, {"desktop.dockAutohide", false}, {"desktop.layout", "dwindle"},
+        {"desktop.dockPosition", "bottom"}, {"desktop.dockVisibility", "first-app"}, {"desktop.dockBackground", "auto"},
+        {"desktop.layout", "dwindle"},
         {"desktop.gaps", true}, {"desktop.gapsInner", 5}, {"desktop.gapsOuter", 10}, {"desktop.borderSize", 2},
         {"desktop.dimInactive", false}, {"desktop.cursorWarps", true},
         {"desktop.hideCursor", 0.0}, {"desktop.oneWindowRatio", false},
@@ -758,7 +777,7 @@ static const QHash<QString, QVariant> &omarchyDefaults() {
         {"pointer.scrollSpeed", 1.0}, {"pointer.leftHanded", false}, {"pointer.touchpad", true}, {"pointer.touchscreen", true},
         {"trackpad.tapToClick", true}, {"trackpad.naturalScroll", false}, {"trackpad.twoFingerClick", true},
         {"trackpad.scrollSpeed", 0.4}, {"trackpad.disableWhileTyping", true}, {"trackpad.threeFingerDrag", false},
-        {"trackpad.swipeWorkspaces", false},
+        {"trackpad.gestures", true},
         {"general.clockFormat", "dddd HH:mm"}, {"general.clockVerticalFormat", "HH\n—\nmm"}, {"general.autoTime", true},
         {"desktop.followMouse", 1}, {"desktop.resizeOnBorder", true}, {"desktop.focusOnActivate", true},
         {"desktop.preserveSplit", true}, {"desktop.columnWidth", 0.49}, {"desktop.hideOnKeyPress", true},

@@ -61,13 +61,4 @@ SettingsPage {
         title: qsTr("Screensaver Art")
         footer: qsTr("The screensaver draws this text. Make it from a picture, or write your own.")
     }
-
-    SettingsGroup {
-        NavRow {
-            label: qsTr("Boot and Unlock Screen")
-            sublabel: qsTr("Where you type the disk password when the computer starts")
-            glyph: "\u{F0341}"
-            onOpen: win.openSub("LockBootScreen", qsTr("Boot and Unlock Screen"))
-        }
-    }
 }

@@ -11,7 +11,9 @@ SettingsPage {
     tagline: page.layouts.join(" · ")
     glyph: "\u{F030C}"
     description: qsTr("Set how keys repeat, which layouts you type with, and what the special keys do.")
-    lists: ["keyboardLayouts", "keyboardVariants", "keyboardModels"]
+    lists: ["keyboardLayouts", "keyboardVariants", "keyboardModels", "hardware"]
+
+    readonly property string topRow: (backend.lists.hardware || {}).keyboardTopRow || ""
 
     readonly property var allLayouts: backend.lists.keyboardLayouts || []
     readonly property var layouts: (backend.values["keyboard.layouts"] || "").split(",").filter(l => l.length > 0)
@@ -176,6 +178,28 @@ SettingsPage {
                 { value: "compose:menu", text: qsTr("Menu") },
                 { value: "compose:rwin", text: qsTr("Right Super") }
             ]
+        }
+        SettingRow {
+            visible: page.topRow === "mediakeys" || page.topRow === "fnkeys" || page.topRow === "unset"
+            label: qsTr("Top row keys")
+            sublabel: qsTr("Applies across reboots; opens a terminal and asks for your password")
+            ChoiceBox {
+                maxWidth: ui.s(260)
+                model: [
+                    { value: "mediakeys", text: qsTr("Media keys (Fn for F1–F12)") },
+                    { value: "fnkeys", text: qsTr("F1–F12 (Fn for media keys)") }
+                ]
+                textRole: "text"
+                valueRole: "value"
+                currentIndex: ["mediakeys", "fnkeys"].indexOf(page.topRow)
+                placeholder: qsTr("Driver default")
+                onActivated: {
+                    if (currentValue !== page.topRow)
+                        backend.act("launch", ["topRow:" + currentValue], ["hardware"])
+                    currentIndex = Qt.binding(() => ["mediakeys", "fnkeys"].indexOf(page.topRow))
+                }
+                Accessible.name: qsTr("Top row keys")
+            }
         }
     }
 

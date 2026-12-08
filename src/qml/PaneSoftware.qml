@@ -36,6 +36,7 @@ SettingsPage {
         { id: "browser", title: qsTr("Browsers") },
         { id: "ai", title: qsTr("AI") },
         { id: "agent", title: qsTr("Coding Agents") },
+        { id: "cli", title: qsTr("CLI Tools") },
         { id: "service", title: qsTr("Services") },
         { id: "editor", title: qsTr("Editors") },
         { id: "terminal", title: qsTr("Terminals") },
@@ -179,7 +180,7 @@ SettingsPage {
         id: arow
         property var item
         readonly property bool known: !!item.known
-        readonly property bool canInstall: !!item.installId && item.available && (!known || !item.installed)
+        readonly property bool canInstall: !!item.installId && item.available && (!known || !item.installed || !!item.repeatable)
         readonly property bool canRemove: (!!item.removeId || !!item.dropRemove) && (!known || !!item.installed)
         readonly property var tool: page.toolText[item.key]
 
@@ -199,7 +200,8 @@ SettingsPage {
                 return qsTr("Installed", "status")
             }
             if (item.category === "dictation") return qsTr("Installing it makes it your dictation")
-            if (item.category === "agent") return qsTr("Installing it makes it your coding agent")
+            if (item.category === "agent" && String(item.installId || "").indexOf("setup.default.agent.") === 0)
+                return qsTr("Installing it makes it your coding agent")
             return known ? qsTr("Not installed", "status") : ""
         }
 
@@ -370,6 +372,11 @@ SettingsPage {
             onOpen: win.go("appearance", "AppearanceThemes", qsTr("Themes"))
         }
         NavRow {
+            label: qsTr("Icon Sets")
+            glyph: "\u{F0831}"
+            onOpen: win.go("appearance", "AppearanceIcons", qsTr("Icon Sets"))
+        }
+        NavRow {
             label: qsTr("Wallpaper")
             glyph: "\u{F02E9}"
             onOpen: win.go("wallpaper")
@@ -437,9 +444,10 @@ SettingsPage {
         Text {
             Layout.fillWidth: true
             text: removeDialog.item.appimage ? qsTr("It goes to the trash and leaves the app launcher.")
-                  : removeDialog.item.category === "agent"
-                  ? (removeDialog.drop ? qsTr("A terminal opens to remove it from mise, where Omarchy installed it.")
-                                       : qsTr("It comes with its desktop app: a terminal opens to remove the app, and may ask for your password."))
+                  : removeDialog.item.category === "agent" && removeDialog.drop
+                  ? qsTr("A terminal opens to remove it from mise, where Omarchy installed it.")
+                  : removeDialog.item.category === "agent" && String(removeDialog.item.removeId || "").indexOf("remove.ai.cli.") !== 0
+                  ? qsTr("It comes with its desktop app: a terminal opens to remove the app, and may ask for your password.")
                   : removeDialog.drop
                   ? qsTr("A terminal opens to remove the %1 package, and asks for your password.").arg(removeDialog.item.package || "")
                   : qsTr("A terminal opens to remove it the way Omarchy's menu does, and may ask for your password.")

@@ -101,6 +101,7 @@ public:
     static QStringList miseTools(const QString &toml);
 
     // Exposed for tests.
+    void setLauncher(std::function<bool(const QString &, const QStringList &)> fn) { m_launch = std::move(fn); }
     static QString reindentJson(const QByteArray &json);
     // One key's value in a TOML table, as written (a number, true, "text"),
     // and the text with it set, or removed when `literal` is empty.
@@ -180,7 +181,6 @@ private:
     void buildSystem();
     QVariant listSystem(const QString &name);
     QString actSystem(const QString &action, const QVariantList &args);
-    QString directBootProblem();
     QString defaultKbOptions() const;
     QString menuFile() const;
     QVariant listMenu();
@@ -191,7 +191,7 @@ private:
     // software.cpp: the apps and tools Omarchy's Install and Remove menus offer.
     QList<QVariantMap> softwareItems(bool evaluate);
     QVariant listSoftware();
-    // Which of the default browser, terminal, and editor choices are installed.
+    // Which of the default browser, terminal, editor, and coding agent choices are installed.
     QVariant listDefaultApps();
     // appimages.cpp: AppImages in the launcher, ~/Applications, and Downloads.
     QList<QVariantMap> appImageItems() const;

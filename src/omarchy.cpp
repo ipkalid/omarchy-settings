@@ -15,6 +15,7 @@
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QStandardPaths>
+#include <QUrl>
 
 static QString tr(const char *text) { return QCoreApplication::translate("Store", text); }
 
@@ -159,7 +160,22 @@ void Store::buildOmarchy() {
         add(s);
     };
 
-    // ---- Wallpaper and theme --------------------------------------------------------
+    // ---- Wallpaper, theme, and icons ------------------------------------------------
+    {
+        Setting s;
+        s.id = "appearance.icons"; s.pane = "appearance"; s.type = "choice";
+        s.label = "Icon set";
+        s.choicesList = "iconSets";
+        s.read = [this] { return QVariant(output("omarchy-icons-current", {})); };
+        s.write = [this](const QVariant &v) {
+            static const QRegularExpression valid("^[A-Za-z0-9_][A-Za-z0-9 ._+-]*$");
+            const QString name = v.toString().trimmed();
+            if (!valid.match(name).hasMatch() || name.contains(".."))
+                return tr("Unknown icon set %1").arg(name);
+            return runOk("omarchy-icons-set", {name}, 60000);
+        };
+        add(s);
+    }
     {
         Setting s;
         s.id = "appearance.backgroundIntros"; s.pane = "wallpaper"; s.type = "bool";
@@ -172,7 +188,7 @@ void Store::buildOmarchy() {
     }
     omarchyFlag("appearance.themeSync", "appearance", "Send theme changes to your herdr machines", "herdr-theme-sync", false);
     omarchyFlag("appearance.themeVscode", "appearance", "Theme VS Code", "skip-vscode-theme-changes", true);
-    omarchyFlag("appearance.themeCursor", "appearance", "Theme Cursor", "skip-cursor-theme-changes", true);
+    omarchyFlag("appearance.themeCursor", "appearance", "Theme Grok Build", "skip-cursor-theme-changes", true);
     omarchyFlag("appearance.themeCodium", "appearance", "Theme VSCodium", "skip-codium-theme-changes", true);
 
     // ---- The shell's look (shell.toml) ----------------------------------------------
@@ -332,7 +348,7 @@ void Store::buildOmarchy() {
         s.read = [this] {
             QString tools = qEnvironmentVariable("OMARCHY_MISE_CONFIG_PATH");
             if (tools.isEmpty()) tools = "/etc/mise/conf.d/omarchy-tools.toml";
-            if (!QFileInfo::exists(tools)) return QVariant();
+            if (!QFileInfo::exists(tools) || Store::miseTools(fileText(tools)).isEmpty()) return QVariant();
             const QStringList lines = fileText(m_paths.config + "/mise/miserc.toml").split('\n');
             const bool optedOut = std::any_of(lines.begin(), lines.end(), [&](const QString &l) {
                 return !l.trimmed().startsWith('#') && l.contains(tools);
@@ -433,6 +449,36 @@ QVariant Store::listOmarchy(const QString &name) {
             fileText(m_paths.state + "/omarchy/settings/weather.json").toUtf8()).object();
         return QVariantMap{{"name", o.value("name").toString()}, {"set", !o.isEmpty()}};
     }
+    if (name == "iconSets") {
+        QVariantList out;
+        const QString current = output("omarchy-icons-current", {});
+        const QString cache = qEnvironmentVariableIsEmpty("XDG_CACHE_HOME")
+            ? m_paths.home + "/.cache" : qEnvironmentVariable("XDG_CACHE_HOME");
+        auto findPreview = [](const QString &dir) {
+            for (const char *ext : {"png", "jpg", "jpeg", "webp"}) {
+                const QString path = dir + "/preview." + QLatin1String(ext);
+                if (QFileInfo::exists(path))
+                    return QUrl::fromLocalFile(path).toString();
+            }
+            return QString();
+        };
+        for (const QString &set : output("omarchy-icons-list", {}, 10000).split('\n', Qt::SkipEmptyParts)) {
+            const QString slug = set.toLower().replace(' ', '-');
+            QString preview = findPreview(m_paths.config + "/omarchy/icons/" + slug);
+            if (preview.isEmpty())
+                preview = findPreview(m_paths.omarchy + "/icons/" + slug);
+            if (preview.isEmpty()) {
+                const QString drawn = cache + "/omarchy/icons-selector/drawn/" + slug + ".png";
+                if (QFileInfo::exists(drawn))
+                    preview = QUrl::fromLocalFile(drawn).toString();
+            }
+            const bool isOriginal = slug == "original";
+            out << QVariantMap{{"name", set}, {"slug", slug}, {"preview", preview}, {"current", set == current},
+                               {"custom", !isOriginal && QFileInfo(m_paths.config + "/omarchy/icons/" + slug).isDir()},
+                               {"stock", isOriginal || QFileInfo(m_paths.omarchy + "/icons/" + slug).isDir()}};
+        }
+        return out;
+    }
     if (name == "editors") {
         // Which editors Omarchy themes are installed, so their switches show.
         QVariantMap out;
@@ -494,6 +540,18 @@ QString Store::actOmarchy(const QString &action, const QVariantList &args) {
             return {};
         return write(a0, picked.text().trimmed().section('\n', 0, 0));
     }
+    if (action == "icons.install") {
+        static const QRegularExpression url(R"(^(https://[^\s'"]+|git@[A-Za-z0-9.-]+:[^\s'"]+)$)");
+        if (!url.match(a0).hasMatch())
+            return tr("Enter a git URL, like https://github.com/someone/omarchy-icons");
+        return runOk("omarchy-icons-install", {a0}, 300000);
+    }
+    if (action == "icons.remove") {
+        static const QRegularExpression slug("^[a-z0-9_][a-z0-9._+-]*$");
+        if (!slug.match(a0).hasMatch() || a0 == "original" || !QFileInfo(m_paths.config + "/omarchy/icons/" + a0).isDir())
+            return tr("Only icon sets you added can be removed");
+        return runOk("omarchy-icons-remove", {a0}, 30000);
+    }
     if (action.startsWith("hook.")) {
         const QString type = a0, file = args.value(1).toString();
         if (!hookTypes.contains(type))
@@ -509,7 +567,7 @@ QString Store::actOmarchy(const QString &action, const QVariantList &args) {
             return tr("Unknown hook %1").arg(file);
         const QString path = dir + "/" + file;
         if (action == "hook.edit")
-            return launch("omarchy-launch-config-editor", {path});
+            return launch("omarchy-launch-editor", {path});
         if (action == "hook.remove") {
             if (file.endsWith(".sample"))
                 return tr("Omarchy's examples stay; turn them off instead");

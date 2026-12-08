@@ -13,6 +13,7 @@ SettingsPage {
 
     lists: ["dock", "apps", "windowRules"]
     readonly property var pinned: backend.lists.dock || []
+    readonly property bool dockOff: backend.values["desktop.dockVisibility"] === "off"
 
     function pixels(v) { return qsTr("%1 px").arg(Math.round(v).toLocaleString(Qt.locale(), 'f', 0)) }
     readonly property var sides: [
@@ -22,9 +23,34 @@ SettingsPage {
 
     SettingsGroup {
         title: qsTr("Dock")
-        footer: qsTr("The dock appears on floating workspaces.")
-        ChoiceRow { setting: "desktop.dockPosition"; label: qsTr("Position on screen"); options: page.sides }
-        ToggleRow { setting: "desktop.dockAutohide"; label: qsTr("Automatically hide and show the dock") }
+        footer: qsTr("The dock gives quick access to your pinned and running apps.")
+        ChoiceRow {
+            setting: "desktop.dockVisibility"
+            label: qsTr("Show the dock")
+            menuWidth: ui.s(240)
+            options: [
+                { value: "always", text: qsTr("Always") },
+                { value: "first-app", text: qsTr("Until a window opens") },
+                { value: "hidden", text: qsTr("At the screen edge") },
+                { value: "off", text: qsTr("Off") }
+            ]
+        }
+        ChoiceRow {
+            setting: "desktop.dockPosition"
+            label: qsTr("Position on screen")
+            options: page.sides
+            dimmed: page.dockOff
+        }
+        ChoiceRow {
+            setting: "desktop.dockBackground"
+            label: qsTr("Dock background")
+            dimmed: page.dockOff
+            options: [
+                { value: "auto", text: qsTr("Automatic") },
+                { value: "glassy", text: qsTr("Glassy") },
+                { value: "none", text: qsTr("Clear") }
+            ]
+        }
         Repeater {
             model: page.pinned
             delegate: SettingRow {
@@ -80,8 +106,8 @@ SettingsPage {
             label: qsTr("Arrange new workspaces by")
             options: [
                 { value: "dwindle", text: qsTr("Tiling") },
-                { value: "scrolling", text: qsTr("Scrolling") },
-                { value: "floating", text: qsTr("Floating") }
+                { value: "floating", text: qsTr("Floating") },
+                { value: "scrolling", text: qsTr("Scrolling") }
             ]
         }
         ToggleRow {

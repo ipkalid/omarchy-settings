@@ -14,7 +14,7 @@ monospace font.
   which is which, pick the main display, mirror one onto another, choose
   which workspaces open where, and set adaptive sync, 10-bit color, and HDR.
   Each monitor keeps its settings on whatever port it is plugged into.
-- **Make it yours**: themes, fonts, wallpaper, the bar's widgets, the dock,
+- **Make it yours**: themes, icon sets, fonts, wallpaper, the bar's widgets, the dock,
   window rules, and the Omarchy menu.
 - **Every app Omarchy offers**, installed and removed from one list, plus
   AppImages added to the launcher with their icons and kept up to date.
@@ -42,15 +42,15 @@ monospace font.
 | --- | --- |
 | Wi-Fi | Networks, hidden networks, DNS servers, Wi-Fi band |
 | Bluetooth, VPN | Pairing; WireGuard and OpenVPN connections (import, sign in, install support) |
-| Power | Power mode now, on the adapter, and on battery; hibernation |
-| General | About, updates and update channel, language, time zone and clock, default apps and file types, where screenshots and recordings go, login items, web apps, hooks (your scripts that run after an update or a theme change), Sync, changes and backup |
-| Apps | Everything Omarchy's Install and Remove menus offer (browsers, AI apps, coding agents, services, editors, terminals, games, dev environments, dictation, package pickers), with what's installed, so those menus can stay hidden; AppImages, added to the app launcher with their own icons and updated from where their makers publish them |
-| Appearance | Theme gallery, installing and removing themes, corners or a radius of your own, transparency, animations, shadows, which apps follow the theme, text size, spacing, font |
-| Desktop & Dock, Bar, Omarchy Menu, Plugins | Dock and pinned apps, window layout and gaps, full screen desktop, window rules, focus and the pointer; the bar's widgets, their order, and each widget's own options (the clock, weather and its place, indicators, agents, and any plugin's), the bar's size and opacity; hiding parts of the Omarchy menu, your own menu items, and every Settings page as a submenu under Settings in the menu (and in its search); shell plugins and updates |
+| Power | Battery health, charge cycles, and charge limit; power mode now, on the adapter, and on battery; hibernation |
+| General | About, updates and update channel, language, number and date formats, edition, time zone and clock, default apps and file types, where screenshots and recordings go, login items, web apps, hooks (your scripts that run after an update or a theme change), Sync, hardware check and troubleshooting, changes and backup |
+| Apps | Everything Omarchy's Install and Remove menus offer (browsers, AI apps, coding agents, CLI tools, services, editors, terminals, games, dev environments, dictation, package pickers), with what's installed, so those menus can stay hidden; AppImages, added to the app launcher with their own icons and updated from where their makers publish them |
+| Appearance | Theme gallery, icon sets, installing and removing themes and icon sets, corners or a radius of your own, transparency, animations, shadows, which apps follow the theme, text size, spacing, font |
+| Desktop & Dock, Bar, Omarchy Menu, Plugins | Dock visibility, background, position, and pinned apps, window layout and gaps, full screen desktop, window rules, focus and the pointer; the bar's widgets, their order, and each widget's own options (the clock, weather and its place, indicators, agents, and any plugin's), the bar's size and opacity; hiding parts of the Omarchy menu, your own menu items, and every Settings page as a submenu under Settings in the menu (and in its search); shell plugins and updates |
 | Displays, Wallpaper | Arranging displays by dragging them edge to edge, identifying which is which, the main display, mirroring, which workspaces open on which display; resolution, refresh, scale, rotation, adaptive sync, 10-bit color and HDR, remembered per monitor whichever port it is plugged into; Night Shift and its schedule; wallpapers and adding your own |
 | Notifications, Sound | Do Not Disturb, crash reports; output and input devices and volume |
-| Lock Screen, Login & Security, Firewall | Idle times; password, fingerprint, security keys; ufw on/off and open ports |
-| Keyboard, Mouse, Printers | Repeat, layouts and their variants, keyboard model, special keys, backlight, a shortcut editor; pointer and trackpad; printers |
+| Lock Screen, Login & Security, Firewall | Idle times; password, fingerprint, security keys, passwordless login, Secure Boot; ufw on/off and open ports |
+| Keyboard, Mouse, Printers | Repeat, layouts and their variants, keyboard model, special keys, top row keys, backlight, a shortcut editor; pointer and trackpad gestures; printers |
 
 ## Getting to a page
 
@@ -64,7 +64,7 @@ monospace font.
   and `omasettings open general/datetime` a page inside one (the pages:
   `general/about`, `update`, `language`, `datetime`, `loginitems`,
   `webapps`, `apps`, `hooks`, `troubleshooting`, `sync`, `settingsapp`; `appearance/themes`,
-  `desktop/rules`, `lock/bootscreen`, `keyboard/shortcuts`).
+  `appearance/icons`, `desktop/rules`, `keyboard/shortcuts`).
 - **One window.** If Settings is already open, any of these switches that
   window to the page and brings it forward instead of opening another.
 
@@ -152,7 +152,7 @@ holds plain files, so its history on GitHub reads like a changelog:
 | `desktop/` | The Omarchy menu file, the dock and bar layout, apps for file types, branding |
 | `hypr/` | `~/.config/hypr`: your keybindings, input, look and feel, autostart, `hyprland.lua`, and the rest, except `monitors.lua` (and backups) |
 | `apps/` | Omarchy's apps, the pacman and AUR packages you added, Flatpak apps, mise tools, web apps, AppImages that publish updates |
-| `themes.json`, `wallpapers/` | Themes added by git URL, wallpapers you added |
+| `themes.json`, `icons.json`, `wallpapers/` | Themes and icon sets added by git URL, wallpapers you added |
 | `plugins.json` | Shell plugins by git URL, and which are on |
 | `git.json` | The name and email on your commits |
 | `dotfiles/` | Files and folders from your home you chose to sync |
@@ -195,8 +195,9 @@ Settings runs as you. It never runs as root, and `plugin/install` and
 - **sudo in a terminal**: these run Omarchy's own script in a floating
   terminal, and sudo asks for your password there: sudo without a
   password, Docker without sudo (the docker group; the change takes effect
-  after a restart), switching the kernel, the boot screen, factory reset,
-  direct boot, setting up and removing hibernation, and installing a font.
+  after a restart), switching the kernel, factory reset,
+  Secure Boot, passwordless login, switching editions, top row keys, booting or restoring snapshots,
+  setting up and removing hibernation, and installing a font.
   The other setup that opens a terminal (the SSH server, fingerprint and
   security keys, updates, firmware, the drive password, hybrid graphics,
   and adding printing, firewall, or VPN tools) works the same way.

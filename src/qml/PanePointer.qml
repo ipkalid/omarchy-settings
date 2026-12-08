@@ -45,8 +45,7 @@ SettingsPage {
 
     SettingsGroup {
         title: qsTr("Trackpad")
-        footer: win.caps.touchpad ? qsTr("Swiping uses three fingers left and right.")
-                                  : qsTr("No trackpad is connected. These apply when one is.")
+        footer: win.caps.touchpad ? "" : qsTr("No trackpad is connected. These apply when one is.")
         ToggleRow {
             visible: win.caps.touchpad === true
             setting: "pointer.touchpad"
@@ -63,7 +62,11 @@ SettingsPage {
         }
         ToggleRow { setting: "trackpad.disableWhileTyping"; label: qsTr("Ignore the trackpad while typing") }
         ToggleRow { setting: "trackpad.threeFingerDrag"; label: qsTr("Three-finger drag") }
-        ToggleRow { setting: "trackpad.swipeWorkspaces"; label: qsTr("Swipe between workspaces") }
+        ToggleRow {
+            setting: "trackpad.gestures"
+            label: qsTr("Touchpad gestures")
+            sublabel: qsTr("Three-finger swipes switch workspaces and open the console or menu; four-finger swipes move and fullscreen windows")
+        }
     }
 
     SettingsGroup {

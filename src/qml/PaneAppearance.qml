@@ -9,13 +9,16 @@ SettingsPage {
     tagline: page.current
     glyph: "\u{F03D8}"
     description: qsTr("Choose a theme for the whole desktop, and how windows and text look.")
-    lists: ["themes", "editors"]
+    lists: ["themes", "iconSets", "editors"]
     readonly property var editors: backend.lists.editors || ({})
     resetPane: "appearance"
 
     readonly property var themes: backend.lists.themes || []
     readonly property string current: backend.values["appearance.theme"] || ""
     readonly property bool switching: backend.busy.indexOf("appearance.theme") >= 0
+    readonly property var iconSets: backend.lists.iconSets || []
+    readonly property string currentIcons: backend.values["appearance.icons"] || ""
+    readonly property bool switchingIcons: backend.busy.indexOf("appearance.icons") >= 0
 
     SettingsGroup {
         title: qsTr("Theme")
@@ -57,6 +60,54 @@ SettingsPage {
                 text: qsTr("Browse Themes")
                 anchors.verticalCenter: parent.verticalCenter
                 onClicked: themeRow.activated()
+            }
+        }
+    }
+
+    SettingsGroup {
+        title: qsTr("Icon Set")
+        footer: page.switchingIcons ? qsTr("Applying “%1” icons…").arg(page.currentIcons)
+                                    : qsTr("An icon set changes app icons across the dock and app launcher.")
+        SettingRow {
+            id: iconRow
+            label: page.currentIcons
+            sublabel: qsTr("%n icon sets installed", "", page.iconSets.length)
+            clickable: true
+            busy: page.switchingIcons
+            activeFocusOnTab: true
+            onActivated: win.openSub("AppearanceIcons", qsTr("Icon Sets"))
+            Keys.onReturnPressed: activated()
+            Keys.onSpacePressed: activated()
+            implicitHeight: Math.max(Math.round(90 * ui.scale), naturalHeight)
+            Rectangle {
+                width: Math.round(120 * ui.scale)
+                height: Math.round(72 * ui.scale)
+                radius: theme.radius
+                color: ui.bg
+                border.width: 1
+                border.color: ui.normalBorder
+                clip: true
+                Image {
+                    anchors.fill: parent
+                    anchors.margins: 1
+                    visible: source.toString().length > 0
+                    source: (page.iconSets.find(i => i.current) || {}).preview || ""
+                    fillMode: Image.PreserveAspectCrop
+                    sourceSize.width: 240
+                    asynchronous: true
+                }
+                PaneIcon {
+                    anchors.centerIn: parent
+                    visible: !((page.iconSets.find(i => i.current) || {}).preview)
+                    glyph: "\u{F0831}"
+                    tint: ui.muted
+                    size: ui.display
+                }
+            }
+            OmaButton {
+                text: qsTr("Browse Icon Sets")
+                anchors.verticalCenter: parent.verticalCenter
+                onClicked: iconRow.activated()
             }
         }
     }
@@ -108,7 +159,7 @@ SettingsPage {
         title: qsTr("Other Apps")
         footer: qsTr("Turn one off to keep the theme you chose in that app.")
         ToggleRow { visible: !!page.editors.code; setting: "appearance.themeVscode"; label: qsTr("Theme VS Code") }
-        ToggleRow { visible: !!page.editors.cursor; setting: "appearance.themeCursor"; label: qsTr("Theme Cursor") }
+        ToggleRow { visible: !!page.editors.cursor; setting: "appearance.themeCursor"; label: qsTr("Theme Grok Build") }
         ToggleRow { visible: !!page.editors.codium; setting: "appearance.themeCodium"; label: qsTr("Theme VSCodium") }
         ToggleRow {
             visible: !!page.editors.herdr

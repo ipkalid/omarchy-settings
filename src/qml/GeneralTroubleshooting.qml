@@ -6,9 +6,10 @@ import QtQuick.Layouts
 SettingsPage {
     id: page
     pane: ""
-    lists: ["system"]
+    lists: ["system", "hardware"]
 
     readonly property var sys: backend.lists.system || ({})
+    readonly property var hw: backend.lists.hardware || ({})
 
     SettingsGroup {
         separated: false
@@ -17,6 +18,7 @@ SettingsPage {
         Repeater {
             model: [
                 { label: qsTr("The bar and notifications"), glyph: "\u{F06EB}", action: "restart.shell" },
+                { label: qsTr("Browser"), glyph: "\u{F059F}", action: "restart.browser" },
                 { label: qsTr("Sound"), glyph: "\u{F057E}", launch: "restartAudio" },
                 { label: qsTr("Wi-Fi"), glyph: "\u{F05A9}", launch: "restartWifi" },
                 { label: qsTr("Bluetooth"), glyph: "\u{F00AF}", launch: "restartBluetooth" },
@@ -64,8 +66,8 @@ SettingsPage {
             model: [
                 { label: qsTr("Hyprland"), detail: qsTr("Keybindings, monitors, input, and look in ~/.config/hypr"), launch: "refreshHyprland" },
                 { label: qsTr("The bar and shell"), detail: qsTr("shell.json: the bar's layout, plugins, and idle times"), launch: "refreshShell" },
+                { label: qsTr("Dock"), detail: qsTr("Pinned apps, position, and visibility"), launch: "refreshDock" },
                 { label: qsTr("Night Shift"), detail: qsTr("hyprsunset.conf"), launch: "refreshHyprsunset" },
-                { label: qsTr("Boot screen"), detail: qsTr("The disk-unlock screen"), launch: "refreshPlymouth" },
                 { label: qsTr("Tmux"), detail: qsTr("~/.config/tmux"), launch: "refreshTmux" }
             ]
             delegate: ButtonRow {
@@ -95,6 +97,25 @@ SettingsPage {
                 }
                 Accessible.name: qsTr("Kernel")
             }
+        }
+    }
+
+    SettingsGroup {
+        title: qsTr("Diagnostics")
+        ButtonRow {
+            label: qsTr("Hardware check")
+            sublabel: qsTr("Check Wi-Fi, Bluetooth, audio, display, touchpad, graphics, and battery")
+            glyph: "\u{F079B}"
+            text: qsTr("Run Check…")
+            onClicked: backend.act("launch", ["rollcall"])
+        }
+        ButtonRow {
+            visible: page.hw.uefi === true
+            label: qsTr("Reboot to BIOS")
+            sublabel: qsTr("Restart into the UEFI firmware setup")
+            glyph: "\u{F061A}"
+            text: qsTr("Reboot…")
+            onClicked: firmwareDialog.open()
         }
     }
 
@@ -137,6 +158,23 @@ SettingsPage {
         Text {
             Layout.fillWidth: true
             text: qsTr("A terminal opens to rebuild the boot entries and asks for your password. The new kernel is used after you restart; if it gives trouble, pick the old one from the boot menu.")
+            horizontalAlignment: Text.AlignLeft
+            color: ui.muted
+            font.family: ui.font
+            font.pixelSize: ui.small
+            wrapMode: Text.Wrap
+            textFormat: Text.PlainText
+        }
+    }
+
+    OmaDialog {
+        id: firmwareDialog
+        title: qsTr("Reboot to BIOS?")
+        acceptText: qsTr("Reboot")
+        onAccepted: backend.act("system.firmware", [])
+        Text {
+            Layout.fillWidth: true
+            text: qsTr("This computer will restart straight into its UEFI firmware setup. Save any open work first.")
             horizontalAlignment: Text.AlignLeft
             color: ui.muted
             font.family: ui.font
