@@ -1,8 +1,9 @@
 import QtQuick
 import QtQuick.Layouts
 
-// VPN connections kept by NetworkManager: WireGuard and OpenVPN, each with
-// a way to install what it needs and to import a configuration file.
+// VPN connections: Tailscale mesh VPN, plus WireGuard and OpenVPN profiles
+// kept by NetworkManager, each with a way to install what it needs and to
+// import a configuration file.
 SettingsPage {
     id: page
     pane: "vpn"
@@ -22,9 +23,13 @@ SettingsPage {
     readonly property var ts: vpn.tailscale || ({})
     readonly property var connections: vpn.connections || []
     readonly property var active: connections.filter(c => c.active)
-    readonly property bool working: ["vpn.connect", "vpn.disconnect", "vpn.import", "vpn.delete", "vpn.credentials",
-                                     "tailscale.up", "tailscale.down"]
-                                    .some(a => backend.busy.indexOf(a) >= 0)
+    readonly property bool tsWorking: ["tailscale.up", "tailscale.down"]
+                                      .some(a => backend.busy.indexOf(a) >= 0)
+    readonly property bool connWorking: ["vpn.connect", "vpn.disconnect", "vpn.delete", "vpn.credentials"]
+                                        .some(a => backend.busy.indexOf(a) >= 0)
+    readonly property bool working: tsWorking || connWorking || backend.busy.indexOf("vpn.import") >= 0
+    property string busyUuid: ""
+    property string importingKind: ""
 
     readonly property var kinds: [
         { id: "wireguard", name: "WireGuard", installed: page.vpn.wireguard === true, launch: "installWireguard",
@@ -36,13 +41,14 @@ SettingsPage {
     ]
 
     SettingsGroup {
+        visible: !page.loading
         title: "Tailscale"
         footer: page.ts.installed === true
                 ? qsTr("Mesh VPN connecting your own devices directly over WireGuard.")
                 : qsTr("Installing opens a terminal and sets up Tailscale and its bar widget.")
 
         ButtonRow {
-            visible: page.vpn.connections !== undefined && page.ts.installed !== true
+            visible: page.ts.installed !== true
             label: qsTr("Tailscale isn't installed")
             sublabel: qsTr("Mesh VPN for your devices and tailnet")
             glyph: "\u{F01DA}"
@@ -59,10 +65,12 @@ SettingsPage {
             glyph: page.ts.running === true ? "\u{F0582}" : "\u{F0317}"
             tint: page.ts.running === true ? ui.accent : ui.fg
             selected: page.ts.running === true
+            busy: page.tsWorking
             OmaButton {
                 text: page.ts.running === true ? qsTr("Disconnect")
                     : page.ts.needsLogin === true ? qsTr("Sign In…") : qsTr("Connect")
-                enabled: !page.working
+                highlighted: page.ts.needsLogin === true
+                enabled: !page.tsWorking
                 onClicked: backend.act(page.ts.running === true ? "tailscale.down" : "tailscale.up",
                                        page.ts.running === true ? [] : [page.ts.needsLogin === true], ["vpn"])
             }
@@ -73,12 +81,16 @@ SettingsPage {
                 onClicked: backend.act("tailscale.admin", [])
             }
         }
-        ButtonRow {
+        SettingRow {
             visible: page.ts.installed === true
             label: qsTr("Remove Tailscale")
             sublabel: qsTr("Uninstalls Tailscale and its bar plugin")
-            text: qsTr("Remove…")
-            onClicked: backend.act("launch", ["removeTailscale"], ["vpn"])
+            glyph: "\u{F01B4}"
+            OmaButton {
+                text: qsTr("Remove…")
+                bordered: false
+                onClicked: backend.act("launch", ["removeTailscale"], ["vpn"])
+            }
         }
     }
 
@@ -87,69 +99,23 @@ SettingsPage {
         delegate: SettingsGroup {
             id: group
             required property var modelData
+            visible: !page.loading
             Layout.fillWidth: true
             title: modelData.name
             footer: modelData.installed ? modelData.note
                   : qsTr("Installing opens a terminal and asks for your password.")
 
             ButtonRow {
-                visible: page.vpn.connections !== undefined && !group.modelData.installed
+                visible: !group.modelData.installed
                 label: qsTr("%1 isn't installed").arg(group.modelData.name)
                 sublabel: qsTr("Needs the %1 package").arg(group.modelData.package)
                 glyph: "\u{F01DA}"
                 text: qsTr("Install")
                 highlighted: true
-                onClicked: backend.act("launch", [group.modelData.launch])
+                onClicked: backend.act("launch", [group.modelData.launch], ["vpn"])
             }
 
-            SettingsGroup {
-        title: "Tailscale"
-        footer: page.ts.installed === true
-                ? qsTr("Mesh VPN connecting your own devices directly over WireGuard.")
-                : qsTr("Installing opens a terminal and sets up Tailscale and its bar widget.")
-
-        ButtonRow {
-            visible: page.vpn.connections !== undefined && page.ts.installed !== true
-            label: qsTr("Tailscale isn't installed")
-            sublabel: qsTr("Mesh VPN for your devices and tailnet")
-            glyph: "\u{F01DA}"
-            text: qsTr("Install")
-            highlighted: true
-            onClicked: backend.act("launch", ["installTailscale"], ["vpn"])
-        }
-        SettingRow {
-            visible: page.ts.installed === true
-            label: page.ts.running === true
-                   ? (page.ts.hostName ? qsTr("Connected as %1").arg(page.ts.hostName) : qsTr("Connected"))
-                   : page.ts.needsLogin === true ? qsTr("Sign in required") : qsTr("Disconnected")
-            sublabel: page.ts.ip ? (page.ts.tailnet ? page.ts.ip + " · " + page.ts.tailnet : page.ts.ip) : ""
-            glyph: page.ts.running === true ? "\u{F0582}" : "\u{F0317}"
-            tint: page.ts.running === true ? ui.accent : ui.fg
-            selected: page.ts.running === true
-            OmaButton {
-                text: page.ts.running === true ? qsTr("Disconnect")
-                    : page.ts.needsLogin === true ? qsTr("Sign In…") : qsTr("Connect")
-                enabled: !page.working
-                onClicked: backend.act(page.ts.running === true ? "tailscale.down" : "tailscale.up",
-                                       page.ts.running === true ? [] : [page.ts.needsLogin === true], ["vpn"])
-            }
-            OmaButton {
-                visible: page.ts.running === true
-                text: qsTr("Admin Console")
-                bordered: false
-                onClicked: backend.act("tailscale.admin", [])
-            }
-        }
-        ButtonRow {
-            visible: page.ts.installed === true
-            label: qsTr("Remove Tailscale")
-            sublabel: qsTr("Uninstalls Tailscale and its bar plugin")
-            text: qsTr("Remove…")
-            onClicked: backend.act("launch", ["removeTailscale"], ["vpn"])
-        }
-    }
-
-    Repeater {
+            Repeater {
                 model: page.connections.filter(c => c.kind === group.modelData.id)
                 delegate: SettingRow {
                     id: vpnRow
@@ -159,22 +125,28 @@ SettingsPage {
                     glyph: modelData.active ? "\u{F0582}" : "\u{F0317}"
                     tint: modelData.active ? ui.accent : ui.fg
                     selected: modelData.active
+                    busy: page.connWorking && page.busyUuid === vpnRow.modelData.uuid
                     OmaButton {
                         text: vpnRow.modelData.active ? qsTr("Disconnect") : qsTr("Connect")
-                        enabled: !page.working
-                        onClicked: backend.act(vpnRow.modelData.active ? "vpn.disconnect" : "vpn.connect",
-                                               [vpnRow.modelData.uuid], ["vpn"])
+                        enabled: !page.connWorking
+                        onClicked: {
+                            page.busyUuid = vpnRow.modelData.uuid
+                            backend.act(vpnRow.modelData.active ? "vpn.disconnect" : "vpn.connect",
+                                        [vpnRow.modelData.uuid], ["vpn"])
+                        }
                     }
                     OmaButton {
                         visible: vpnRow.modelData.kind === "openvpn"
                         glyph: "\u{F0306}"
                         bordered: false
+                        enabled: !page.connWorking
                         tooltip: qsTr("Username and password")
                         onClicked: { credentials.connection = vpnRow.modelData; credentials.open() }
                     }
                     OmaButton {
                         glyph: "\u{F01B4}"
                         bordered: false
+                        enabled: !page.connWorking
                         tooltip: qsTr("Delete")
                         onClicked: { deleteDialog.connection = vpnRow.modelData; deleteDialog.open() }
                     }
@@ -187,8 +159,11 @@ SettingsPage {
                 sublabel: qsTr("From a %1 file").arg(group.modelData.file)
                 glyph: "\u{F0220}"
                 text: qsTr("Import…")
-                busy: backend.busy.indexOf("vpn.import") >= 0
-                onClicked: backend.act("vpn.import", [group.modelData.id], ["vpn"])
+                busy: backend.busy.indexOf("vpn.import") >= 0 && page.importingKind === group.modelData.id
+                onClicked: {
+                    page.importingKind = group.modelData.id
+                    backend.act("vpn.import", [group.modelData.id], ["vpn"])
+                }
             }
         }
     }
@@ -199,7 +174,10 @@ SettingsPage {
         title: qsTr("Sign in to “%1”").arg(connection.name)
         acceptText: qsTr("Save")
         onOpened: { user.text = ""; password.text = ""; user.forceActiveFocus() }
-        onAccepted: backend.act("vpn.credentials", [connection.uuid, user.text, password.text], ["vpn"])
+        onAccepted: {
+            page.busyUuid = connection.uuid
+            backend.act("vpn.credentials", [connection.uuid, user.text, password.text], ["vpn"])
+        }
         Text {
             Layout.fillWidth: true
             text: qsTr("Saved with the connection, so connecting doesn't ask each time.")
@@ -230,7 +208,10 @@ SettingsPage {
         property var connection: ({ name: "", uuid: "" })
         title: qsTr("Delete “%1”?").arg(connection.name)
         acceptText: qsTr("Delete")
-        onAccepted: backend.act("vpn.delete", [connection.uuid], ["vpn"])
+        onAccepted: {
+            page.busyUuid = connection.uuid
+            backend.act("vpn.delete", [connection.uuid], ["vpn"])
+        }
         Text {
             Layout.fillWidth: true
             text: qsTr("The connection and its saved settings are removed. You can import it again from its file.")
