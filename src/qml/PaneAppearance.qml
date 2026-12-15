@@ -62,6 +62,13 @@ SettingsPage {
                 onClicked: themeRow.activated()
             }
         }
+        ButtonRow {
+            label: qsTr("Refresh current theme")
+            sublabel: qsTr("Re-renders theme templates for apps and the shell")
+            text: qsTr("Refresh")
+            busy: backend.busy.indexOf("theme.refresh") >= 0
+            onClicked: backend.act("theme.refresh", [], ["themes"])
+        }
     }
 
     SettingsGroup {

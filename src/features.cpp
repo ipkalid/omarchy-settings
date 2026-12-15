@@ -740,6 +740,7 @@ QVariant Store::listMore(const QString &name) {
     }
     if (name == "power") {
         return QVariantMap{{"hibernation", run("omarchy-hibernation-available", {}, 5000).ok()},
+                           {"batteryUsage", hasOmarchyCommand("omarchy-battery-usage")},
                            {"keyboardBacklight", !keyboardBacklight().isEmpty()},
                            {"touchscreen", !output("omarchy-hw-touchscreen", {}).isEmpty()}};
     }
@@ -994,6 +995,8 @@ QString Store::actMore(const QString &action, const QVariantList &args) {
             return tr("Unknown app %1").arg(a0);
         return runOk("omarchy-dock", {action == "dock.pin" ? "pin" : "unpin", a0});
     }
+    if (action == "dock.defaults")
+        return runOk("omarchy-dock", {"defaults"}, 15000);
     if (action == "dock.order") {
         QStringList ids;
         for (const QVariant &v : args) {
@@ -1311,7 +1314,7 @@ bool Store::isMachineSpecific(const QString &id) {
                                  "display.mirror", "display.nightLight", "notifications.doNotDisturb",
                                  "pointer.touchpad", "pointer.touchscreen", "lock.stayAwake",
                                  "keyboard.model", "general.screenshotDir", "general.screenrecordDir"};
-    return ids.contains(id) || id.startsWith("sound.");
+    return ids.contains(id) || id.startsWith("sound.") || id.startsWith("camera.");
 }
 
 QJsonObject Store::exportSettings() {

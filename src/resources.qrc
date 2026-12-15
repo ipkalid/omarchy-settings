@@ -33,11 +33,14 @@
         <file alias="qml/OmaScrollBar.qml">qml/OmaScrollBar.qml</file>
         <file alias="qml/BarWidget.qml">qml/BarWidget.qml</file>
         <file alias="qml/GeneralHooks.qml">qml/GeneralHooks.qml</file>
+        <file alias="qml/PaneAgents.qml">qml/PaneAgents.qml</file>
         <file alias="qml/PaneAppearance.qml">qml/PaneAppearance.qml</file>
         <file alias="qml/PaneBar.qml">qml/PaneBar.qml</file>
         <file alias="qml/PaneBluetooth.qml">qml/PaneBluetooth.qml</file>
+        <file alias="qml/PaneCamera.qml">qml/PaneCamera.qml</file>
         <file alias="qml/PaneDesktop.qml">qml/PaneDesktop.qml</file>
         <file alias="qml/PaneDisplays.qml">qml/PaneDisplays.qml</file>
+        <file alias="qml/PaneEthernet.qml">qml/PaneEthernet.qml</file>
         <file alias="qml/PaneFirewall.qml">qml/PaneFirewall.qml</file>
         <file alias="qml/PaneFonts.qml">qml/PaneFonts.qml</file>
         <file alias="qml/PaneGeneral.qml">qml/PaneGeneral.qml</file>

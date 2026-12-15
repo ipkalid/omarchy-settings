@@ -96,6 +96,12 @@ SettingsPage {
                 onClicked: backend.act("dock.pin", [pinApp.currentValue], ["dock"])
             }
         }
+        ButtonRow {
+            label: qsTr("Restore default dock")
+            sublabel: qsTr("Resets dock position, visibility, and pinned apps")
+            text: qsTr("Restore Defaults")
+            onClicked: backend.act("dock.defaults", [], ["dock"], "desktop")
+        }
     }
 
     SettingsGroup {

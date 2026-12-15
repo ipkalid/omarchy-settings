@@ -122,6 +122,15 @@ QString Store::output(const QString &program, const QStringList &args, int timeo
     return r.ok() ? r.text() : QString();
 }
 
+bool Store::hasOmarchyCommand(const QString &name) const {
+    const QString binDir = m_paths.omarchy + "/bin";
+    if (QFileInfo(binDir + "/" + name).isExecutable())
+        return true;
+    if (QFileInfo(binDir).isDir())
+        return false;
+    return !QStandardPaths::findExecutable(name).isEmpty();
+}
+
 bool Store::flag(const QString &relative) const {
     return QFileInfo::exists(m_paths.state + "/omarchy/toggles/" + relative);
 }
@@ -520,7 +529,23 @@ void Store::build() {
         d.label = out ? "Output device" : "Input device";
         d.choicesList = out ? "sinks" : "sources";
         d.read = [this, noun] { return QVariant(output("pactl", {"get-default-" + noun})); };
-        d.write = [this, noun](const QVariant &v) { return runOk("pactl", {"set-default-" + noun, v.toString()}); };
+        d.write = [this, kind, noun](const QVariant &v) {
+            const QString target = v.toString();
+            const QString helper = "omarchy-audio-" + kind + "-set-default";
+            if (hasOmarchyCommand(helper)) {
+                QString nodeId;
+                for (const QJsonValue &entry : QJsonDocument::fromJson(run("pactl", {"-f", "json", "list", noun + "s"}).out).array()) {
+                    const QJsonObject o = entry.toObject();
+                    if (o.value("name").toString() == target) {
+                        nodeId = o.value("properties").toObject().value("object.id").toString();
+                        break;
+                    }
+                }
+                if (!nodeId.isEmpty())
+                    return runOk(helper, {nodeId, target}, 10000);
+            }
+            return runOk("pactl", {"set-default-" + noun, target});
+        };
         add(d);
 
         Setting vol;
@@ -942,18 +967,20 @@ void Store::build() {
 
     buildMore();
     buildOmarchy();
+    buildAgents();
 }
 
 // --- Lists --------------------------------------------------------------------------------
 
 QStringList Store::listNames() const {
-    return {"capabilities", "about", "battery", "updates", "wifi", "wifiScan", "bluetooth", "sinks", "sources", "monitors",
+    return {"capabilities", "about", "battery", "updates", "wifi", "wifiScan", "ethernet", "bluetooth", "sinks", "sources", "monitors",
             "themes", "iconSets", "backgrounds", "fonts", "languages", "regionFormats", "timezones", "keyboardLayouts", "keybindings",
             "powerProfiles", "vpn", "plugins", "pluginUpdates", "bar", "apps", "fileTypes", "webapps", "dock",
             "wifiBand", "power", "crashMutes", "shortcuts", "loginItems", "windowRules", "firewall", "printers",
             "storage", "homeUsage", "snapshots", "managed", "menuSearch",
             "security", "system", "branding", "menu", "hardware", "reminders", "fontCatalog", "menuCustom", "software", "defaultApps", "appimages", "appimageUpdates", "sync", "syncPreview", "configFiles",
-            "hooks", "keyboardModels", "keyboardVariants", "weather", "editors"};
+            "hooks", "keyboardModels", "keyboardVariants", "weather", "editors",
+            "agentAccounts", "agentInfo", "voiceVoices", "voiceLanguages", "camera", "audioExtras"};
 }
 
 static QVariantList pactlDevices(const QByteArray &json, const QString &defaultName, bool skipMonitors) {
@@ -1005,6 +1032,9 @@ const ConfigFile configFiles[] = {
     {"foot", false, "foot/foot.ini"},
     {"gitconfig", true, ".gitconfig"},
     {"xcompose", true, ".XCompose"},
+    {"voice", false, "omarchy/voice.json"},
+    {"camera", false, "omarchy/camera.conf"},
+    {"agents", true, ".agents/AGENTS.md"},
 };
 } // namespace
 
@@ -1062,10 +1092,16 @@ QVariant Store::list(const QString &name) {
                 touchpad = touchpad || n.contains("touchpad") || n.contains("trackpad");
             }
         }
+        const bool hasEthernet = devices.split('\n').contains("ethernet");
+        const bool hasCamera = (hasOmarchyCommand("omarchy-hw-webcam") && run("omarchy-hw-webcam", {}).ok())
+            || (hasOmarchyCommand("omarchy-camera-tuning") && !output("omarchy-camera-tuning", {"match"}, 3000).isEmpty());
         return entry({{"wifi", devices.split('\n').contains("wifi")},
+                      {"ethernet", hasEthernet},
                       {"bluetooth", !QDir("/sys/class/bluetooth").entryList(QDir::NoDotAndDotDot | QDir::AllEntries).isEmpty()},
                       {"backlight", !QDir("/sys/class/backlight").entryList(QDir::NoDotAndDotDot | QDir::AllEntries).isEmpty()},
                       {"battery", !systemBatteryDir().isEmpty()},
+                      {"camera", hasCamera},
+                      {"voice", hasOmarchyCommand("omarchy-voice")},
                       {"touchpad", touchpad}, {"hyprland", m_paths.hyprland}});
     }
     if (name == "about") {
@@ -1095,6 +1131,8 @@ QVariant Store::list(const QString &name) {
         const QString product = readFile("/sys/class/dmi/id/product_name").trimmed();
         const double uptime = readFile("/proc/uptime").section(' ', 0, 0).toDouble();
         return entry({{"omarchy", output("omarchy-version", {})}, {"channel", output("omarchy-channel-current", {})},
+                      {"platform", hasOmarchyCommand("omarchy-hw-platform") ? output("omarchy-hw-platform", {}) : QString()},
+                      {"hasWindowsKey", hasOmarchyCommand("omarchy-windows-key") && QFileInfo::exists("/sys/firmware/acpi/tables/MSDM")},
                       {"hostname", QSysInfo::machineHostName()}, {"kernel", QSysInfo::kernelVersion()},
                       {"os", QSysInfo::prettyProductName()}, {"model", (vendor + " " + product).simplified()},
                       {"cpu", cpu}, {"gpu", gpus.join(", ")}, {"memoryGb", memoryGb},
@@ -1354,6 +1392,18 @@ QVariant Store::list(const QString &name) {
         return defaultsFor(name.section(':', 1));
     if (name == "vpn")
         return listVpn();
+    if (name == "ethernet")
+        return listEthernet();
+    if (QStringList{"agentAccounts", "agentInfo", "voiceVoices", "voiceLanguages", "camera", "audioExtras"}.contains(name))
+        return listAgents(name);
+    if (name.startsWith("monitorBrightness:")) {
+        const QString mon = name.section(':', 1);
+        if (!Hypr::validMonitorName(mon))
+            return QVariantMap{{"supported", false}};
+        const ProcResult r = run("omarchy-brightness-display", {"--monitor", mon}, 5000);
+        const int pct = r.ok() ? parsePercent(r.text().contains('%') ? r.text() : r.text() + "%") : -1;
+        return QVariantMap{{"supported", pct >= 0}, {"value", pct}, {"monitor", mon}};
+    }
     if (name == "plugins")
         return listPlugins();
     if (name == "pluginUpdates")
@@ -1376,29 +1426,42 @@ QVariant Store::list(const QString &name) {
 // --- Actions ------------------------------------------------------------------------------
 
 QString Store::launchInTerminal(const QString &id) {
-    // Fingerprint setup opens its own full-screen shell panel in Omarchy 4.6,
+    // Fingerprint setup opens its own full-screen shell panel in Omarchy 4.6+,
     // and opens a floating terminal itself if the panel isn't available.
     if (id == "fingerprint")
-        return launch("omarchy-setup-security-fingerprint", {});
+        return launch(hasOmarchyCommand("omarchy-security-fingerprint")
+                          ? QStringLiteral("omarchy-security-fingerprint")
+                          : QStringLiteral("omarchy-setup-security-fingerprint"), {});
     // Interactive setup runs in a floating terminal, the way Omarchy's own
     // menus do it, so prompts and passwords stay in a real terminal.
     static const QMap<QString, QStringList> commands{
         {"update", {"omarchy-update"}},
-        {"fido2", {"omarchy-setup-security-fido2"}},
-        {"sshAgent", {"omarchy-setup-security-ssh-agent"}},
-        {"password", {"omarchy-drive-password", "--login"}},
         {"drivePassword", {"omarchy-drive-password"}},
         {"inputMethods", {"omarchy-setup-input"}},
         {"firmware", {"omarchy-update-firmware"}},
         // VPN support, installed the way Omarchy installs packages.
         {"installWireguard", {"omarchy-pkg-add", "wireguard-tools"}},
         {"installOpenvpn", {"omarchy-pkg-add", "networkmanager-openvpn"}},
+        {"installTailscale", {"omarchy-install-service-tailscale"}},
+        {"removeTailscale", {"omarchy-remove-service-tailscale"}},
         {"hibernationSetup", {"omarchy-hibernation-setup"}},
         {"hibernationRemove", {"omarchy-hibernation-remove"}},
         {"pkgPrune", {"omarchy-update-pkg-prune"}},
         {"installCups", {"omarchy-pkg-add", "cups", "cups-browsed", "cups-pdf"}},
         {"installUfw", {"omarchy-pkg-add", "ufw"}},
     };
+    if (id == "password")
+        return launchTerminal(hasOmarchyCommand("omarchy-security-password")
+                                  ? QStringList{"omarchy-security-password"}
+                                  : QStringList{"omarchy-drive-password", "--login"});
+    if (id == "fido2")
+        return launchTerminal(hasOmarchyCommand("omarchy-security-fido2")
+                                  ? QStringList{"omarchy-security-fido2"}
+                                  : QStringList{"omarchy-setup-security-fido2"});
+    if (id == "sshAgent")
+        return launchTerminal(hasOmarchyCommand("omarchy-security-ssh-agent")
+                                  ? QStringList{"omarchy-security-ssh-agent"}
+                                  : QStringList{"omarchy-setup-security-ssh-agent"});
     // The update channel takes the channel as an argument; dev is for
     // working on Omarchy itself and is left to the command line.
     if (id.startsWith("channel:")) {
@@ -1718,6 +1781,19 @@ QString Store::act(const QString &action, const QVariantList &args) {
     }
     if (action.startsWith("vpn."))
         return actVpn(action, args);
+    if (action.startsWith("tailscale."))
+        return actTailscale(action, args);
+    if (action.startsWith("ethernet."))
+        return actEthernet(action, args);
+    if (action.startsWith("agent.") || action.startsWith("models.") || action.startsWith("voice.") || action.startsWith("camera."))
+        return actAgents(action, args);
+    if (action == "display.monitorBrightness") {
+        const QString mon = args.value(0).toString();
+        if (!Hypr::validMonitorName(mon))
+            return tr("Unknown display %1").arg(mon);
+        const int pct = qBound(1, args.value(1).toInt(), 100);
+        return runOk("omarchy-brightness-display", {"--no-osd", "--monitor", mon, QString::number(pct) + "%"}, 10000);
+    }
     if (action.startsWith("plugin.") && action != "plugin.clone")
         return actPlugin(action, args);
     if (action == "bar.setOption" || action == "weather.location" || action == "folder.choose"
@@ -1799,6 +1875,12 @@ QString Store::act(const QString &action, const QVariantList &args) {
         return runOk("omarchy-system-lock", {}, 5000);
     if (action == "system.firmware")
         return runOk("omarchy-system", {"firmware"}, 10000);
+    if (action == "system.tiny")
+        return runOk("omarchy-system-tiny", {"on"}, 10000);
+    if (action == "theme.refresh")
+        return runOk("omarchy-theme-refresh", {}, 60000);
+    if (action == "windows.key")
+        return launchTerminal({"omarchy-windows-key"});
     if (action == "notifications.test")
         return runOk("omarchy-notification-send", {"-g", "󰂚", "Settings", "This is how notifications look."}, 5000);
     if (action == "about.open")

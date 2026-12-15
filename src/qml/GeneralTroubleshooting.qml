@@ -64,14 +64,19 @@ SettingsPage {
         footer: qsTr("Puts a config back the way Omarchy ships it, after saving yours as a backup beside it. Settings' own changes come back on their own.")
         Repeater {
             model: [
-                { label: qsTr("Hyprland"), detail: qsTr("Keybindings, monitors, input, and look in ~/.config/hypr"), launch: "refreshHyprland" },
-                { label: qsTr("The bar and shell"), detail: qsTr("shell.json: the bar's layout, plugins, and idle times"), launch: "refreshShell" },
-                { label: qsTr("Dock"), detail: qsTr("Pinned apps, position, and visibility"), launch: "refreshDock" },
-                { label: qsTr("Night Shift"), detail: qsTr("hyprsunset.conf"), launch: "refreshHyprsunset" },
-                { label: qsTr("Tmux"), detail: qsTr("~/.config/tmux"), launch: "refreshTmux" }
+                { label: qsTr("Hyprland"), detail: qsTr("Keybindings, monitors, input, and look in ~/.config/hypr"), launch: "refreshHyprland", show: true },
+                { label: qsTr("The bar and shell"), detail: qsTr("shell.json: the bar's layout, plugins, and idle times"), launch: "refreshShell", show: true },
+                { label: qsTr("Dock"), detail: qsTr("Pinned apps, position, and visibility"), launch: "refreshDock", show: true },
+                { label: qsTr("Night Shift"), detail: qsTr("hyprsunset.conf"), launch: "refreshHyprsunset", show: true },
+                { label: qsTr("Tmux"), detail: qsTr("~/.config/tmux"), launch: "refreshTmux", show: true },
+                { label: "Herdr", detail: qsTr("~/.config/herdr"), launch: "refreshHerdr", show: page.sys.herdr === true },
+                { label: qsTr("Chromium flags"), detail: qsTr("~/.config/chromium-flags.conf"), launch: "refreshChromium", show: page.sys.chromium === true },
+                { label: "Neovim", detail: qsTr("Omarchy's Neovim configuration"), launch: "refreshNvim", show: page.sys.nvim === true },
+                { label: qsTr("Pacman mirrors"), detail: qsTr("/etc/pacman.conf and Omarchy's package mirrors"), launch: "refreshPacman", show: true }
             ]
             delegate: ButtonRow {
                 required property var modelData
+                visible: modelData.show
                 label: modelData.label
                 sublabel: modelData.detail
                 text: qsTr("Reset…")
@@ -116,6 +121,14 @@ SettingsPage {
             glyph: "\u{F061A}"
             text: qsTr("Reboot…")
             onClicked: firmwareDialog.open()
+        }
+        ButtonRow {
+            visible: page.sys.tinyAvailable === true
+            label: qsTr("Reboot into Tiny")
+            sublabel: qsTr("Minimal Hyprland-only session with no shell, autostarts, or animations")
+            glyph: "\u{F035B}"
+            text: qsTr("Reboot…")
+            onClicked: tinyDialog.open()
         }
     }
 
@@ -175,6 +188,23 @@ SettingsPage {
         Text {
             Layout.fillWidth: true
             text: qsTr("This computer will restart straight into its UEFI firmware setup. Save any open work first.")
+            horizontalAlignment: Text.AlignLeft
+            color: ui.muted
+            font.family: ui.font
+            font.pixelSize: ui.small
+            wrapMode: Text.Wrap
+            textFormat: Text.PlainText
+        }
+    }
+
+    OmaDialog {
+        id: tinyDialog
+        title: qsTr("Reboot into Tiny?")
+        acceptText: qsTr("Reboot")
+        onAccepted: backend.act("system.tiny", [])
+        Text {
+            Layout.fillWidth: true
+            text: qsTr("Starts Hyprland alone for minimal memory use or recovery. Nothing locks on sleep. Return to the full desktop anytime by running omarchy system tiny off.")
             horizontalAlignment: Text.AlignLeft
             color: ui.muted
             font.family: ui.font

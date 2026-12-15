@@ -125,6 +125,7 @@ private:
     QString launch(const QString &program, const QStringList &args) const;
     QString launchTerminal(const QStringList &command) const;
     QString output(const QString &program, const QStringList &args, int timeoutMs = 5000) const;
+    bool hasOmarchyCommand(const QString &name) const;
 
     QVariant hyprGet(const QString &option) const;
     QString hyprSet(const QVariantMap &options);
@@ -136,18 +137,27 @@ private:
 
     bool flag(const QString &relative) const;
 
-    // extras.cpp: VPN connections, shell plugins, the bar's layout.
+    // extras.cpp: VPN connections, Ethernet, Tailscale, shell plugins, the bar's layout.
     QVariant listConfigFiles() const;
     QVariant listVpn();
+    QVariant listEthernet();
     QVariant listPlugins();
     QVariant listPluginUpdates();
     QVariant listBar();
     QString actVpn(const QString &action, const QVariantList &args);
+    QString actTailscale(const QString &action, const QVariantList &args);
+    QString actEthernet(const QString &action, const QVariantList &args);
     QString actPlugin(const QString &action, const QVariantList &args);
     QString actBar(const QString &action, const QVariantList &args);
     QString pluginDir(const QString &id) const;
     QHash<QString, QJsonObject> manifests() const;
     void waitForShellWrite(const QDateTime &before);
+
+    // agents.cpp: coding agent accounts, Open Models, Omarchy Voice, camera,
+    // speaker tuning, and Shure MV7+ DSP.
+    void buildAgents();
+    QVariant listAgents(const QString &name);
+    QString actAgents(const QString &action, const QVariantList &args);
 
     // features.cpp: apps, shortcuts, login items, rules, Night Shift, network
     // and power details, firewall, printers, storage, export and import.

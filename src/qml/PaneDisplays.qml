@@ -24,6 +24,12 @@ SettingsPage {
     // A display that is turned off has nothing to set but Turn On, so the
     // choice falls back to one that is on.
     readonly property var selected: enabled.find(m => m.key === selectedKey) || enabled.find(m => m.focused) || enabled[0] || monitors[0]
+    readonly property string selectedMonBrightnessKey: selected && !selected.disabled ? "monitorBrightness:" + selected.name : ""
+    readonly property var selectedBrightness: selectedMonBrightnessKey ? (backend.lists[selectedMonBrightnessKey] || ({})) : ({})
+    onSelectedMonBrightnessKeyChanged: {
+        if (selectedMonBrightnessKey && !backend.lists[selectedMonBrightnessKey])
+            backend.load(selectedMonBrightnessKey)
+    }
     readonly property bool applying: backend.busy.indexOf("monitors.apply") >= 0 || backend.busy.indexOf("monitors.restore") >= 0
     readonly property bool multiple: enabled.length > 1
 
@@ -323,6 +329,34 @@ SettingsPage {
                 currentIndex: page.selected ? Math.max(0, Math.min(3, page.selected.transform)) : -1
                 onActivated: page.apply({ transform: currentValue })
                 Accessible.name: qsTr("Rotation")
+            }
+        }
+        SettingRow {
+            visible: page.selectedBrightness.supported === true
+            label: qsTr("Display brightness")
+            sublabel: qsTr("Internal backlight, DDC/CI, or Apple display")
+            RowLayout {
+                spacing: ui.s(8)
+                OmaSlider {
+                    id: monBright
+                    Layout.preferredWidth: ui.s(190)
+                    from: 1; to: 100; stepSize: 1
+                    value: page.selectedBrightness.value !== undefined ? page.selectedBrightness.value : 50
+                    onPressedChanged: {
+                        if (!pressed && page.selected)
+                            backend.act("display.monitorBrightness", [page.selected.name, Math.round(value)], [page.selectedMonBrightnessKey])
+                    }
+                    Accessible.name: qsTr("Display brightness")
+                }
+                Text {
+                    text: qsTr("%1%").arg(Math.round(monBright.value).toLocaleString(Qt.locale(), 'f', 0))
+                    color: ui.fg
+                    font.family: ui.font
+                    font.pixelSize: ui.small
+                    Layout.preferredWidth: ui.s(44)
+                    horizontalAlignment: Text.AlignRight
+                    textFormat: Text.PlainText
+                }
             }
         }
         ButtonRow {

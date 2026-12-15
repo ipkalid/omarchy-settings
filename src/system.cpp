@@ -169,6 +169,23 @@ QVariant Store::listSystem(const QString &name) {
         for (const QString &line : readText("/var/lib/omarchy/boot/state").split('\n'))
             if (line.startsWith("phase="))
                 bootSwitchPhase = line.mid(6).trimmed();
+        const QString pwlessCmd = hasOmarchyCommand("omarchy-security-passwordless-login")
+            ? QStringLiteral("omarchy-security-passwordless-login")
+            : QStringLiteral("omarchy-setup-security-passwordless-login");
+        const QString sudoPwlessCmd = hasOmarchyCommand("omarchy-security-passwordless-sudo")
+            ? QStringLiteral("omarchy-security-passwordless-sudo")
+            : QStringLiteral("omarchy-sudo-passwordless");
+        const bool tpmHardware = hasOmarchyCommand("omarchy-hw-tpm2") && run("omarchy-hw-tpm2", {}).ok();
+        const bool tpmAvailable = hasOmarchyCommand("omarchy-security-tpm");
+        const bool tpmEnabled = tpmAvailable && hasOmarchyCommand("omarchy-luks-tpm2")
+            && run("omarchy-luks-tpm2", {"--active"}, 5000).ok();
+        const bool sshTpmAgent = hasOmarchyCommand("omarchy-security-ssh-agent")
+            && run("omarchy-security-ssh-agent", {"--active"}, 5000).ok();
+        const bool sshPublishAvailable = hasOmarchyCommand("omarchy-security-ssh-publish");
+        const bool githubAuth = hasOmarchyCommand("omarchy-authenticated-github")
+            && run("omarchy-authenticated-github", {}, 5000).ok();
+        const bool sshSyncActive = hasOmarchyCommand("omarchy-security-ssh-sync")
+            && run("omarchy-security-ssh-sync", {"--active"}, 5000).ok();
         return QVariantMap{
             {"sshd", output("systemctl", {"is-enabled", "sshd"}) == "enabled"},
             {"fingerprint", run("omarchy-pkg-present", {"fprintd"}).ok()},
@@ -177,8 +194,15 @@ QVariant Store::listSystem(const QString &name) {
             {"docker", !QStandardPaths::findExecutable("docker").isEmpty()},
             {"dockerSudoless", dockerSudoless},
             {"dockerAfterRestart", dockerSudoless != sessionHasDocker},
-            {"passwordlessSudo", run("omarchy-sudo-passwordless", {"--active"}, 5000).ok()},
-            {"passwordlessLogin", run("omarchy-setup-security-passwordless-login", {"--active"}, 5000).ok()},
+            {"passwordlessSudo", run(sudoPwlessCmd, {"--active"}, 5000).ok()},
+            {"passwordlessLogin", run(pwlessCmd, {"--active"}, 5000).ok()},
+            {"tpmHardware", tpmHardware},
+            {"tpmAvailable", tpmAvailable},
+            {"tpmEnabled", tpmEnabled},
+            {"sshTpmAgent", sshTpmAgent},
+            {"sshPublishAvailable", sshPublishAvailable},
+            {"githubAuth", githubAuth},
+            {"sshSyncActive", sshSyncActive},
             {"bootBackend", bootBackend},
             {"secureBootAvailable", secureBootAvailable},
             {"secureBoot", readEfiBool("SecureBoot")},
@@ -199,6 +223,11 @@ QVariant Store::listSystem(const QString &name) {
             {"themeExtras", run("omarchy-theme-extras", {}).ok()},
             {"iconExtras", run("omarchy-icons-extras", {}).ok()},
             {"gameExtras", gameExtras},
+            {"tinyAvailable", hasOmarchyCommand("omarchy-system-tiny")},
+            {"herdr", !QStandardPaths::findExecutable("herdr").isEmpty()},
+            {"chromium", !QStandardPaths::findExecutable("chromium").isEmpty()},
+            {"nvim", !QStandardPaths::findExecutable("nvim").isEmpty()},
+            {"mise", !QStandardPaths::findExecutable("mise").isEmpty()},
             {"region", region.isEmpty() ? QStringLiteral("global") : region},
             {"kernel", output("omarchy-kernel", {"get"})},
             {"kernels", output("omarchy-kernel", {"list"}).split('\n', Qt::SkipEmptyParts)}};
@@ -294,23 +323,41 @@ QString Store::actSystem(const QString &action, const QVariantList &args) {
 // Commands that run in a terminal, with an argument that must be one of a
 // known set.
 QStringList Store::terminalCommand(const QString &id) {
+    // Security commands moved from omarchy-setup-security-* /
+    // omarchy-remove-security-* to unified omarchy-security-* after 4.6.1.
+    auto sec = [this](const QString &unified, const QStringList &unifiedArgs, const QStringList &legacy) {
+        return hasOmarchyCommand(unified) ? (QStringList{unified} + unifiedArgs) : legacy;
+    };
+    if (id == "sshdSetup") return sec("omarchy-security-sshd", {}, {"omarchy-setup-security-sshd"});
+    if (id == "sshdRemove") return sec("omarchy-security-sshd", {"--disable"}, {"omarchy-remove-security-sshd"});
+    if (id == "fingerprintRemove") return sec("omarchy-security-fingerprint", {"--disable"}, {"omarchy-remove-security-fingerprint"});
+    if (id == "fido2Remove") return sec("omarchy-security-fido2", {"--disable"}, {"omarchy-remove-security-fido2"});
+    if (id == "dockerSetup") return sec("omarchy-security-sudoless-docker", {}, {"omarchy-setup-security-sudoless-docker"});
+    if (id == "dockerRemove") return sec("omarchy-security-sudoless-docker", {"--disable"}, {"omarchy-remove-security-sudoless-docker"});
+    if (id == "sudoPasswordless") return sec("omarchy-security-passwordless-sudo", {}, {"omarchy-sudo-passwordless"});
+    if (id == "sudoPasswordlessOff") return sec("omarchy-security-passwordless-sudo", {"--disable"}, {"omarchy-sudo-passwordless", "--disable"});
+    if (id == "passwordlessLogin") return sec("omarchy-security-passwordless-login", {}, {"omarchy-setup-security-passwordless-login"});
+    if (id == "passwordlessLoginOff") return sec("omarchy-security-passwordless-login", {"--disable"}, {"omarchy-setup-security-passwordless-login", "--disable"});
+    if (id == "secureBoot")
+        return hasOmarchyCommand("omarchy-security-secure-boot")
+            ? QStringList{"env", "OMARCHY_PRESENTATION=1", "omarchy-security-secure-boot"}
+            : QStringList{"omarchy-setup-security-secure-boot"};
+    if (id == "sshAgentRemove")
+        return sec("omarchy-security-ssh-agent", {"--disable-gcr"}, {"omarchy-remove-service-ssh-agent"});
+
     static const QMap<QString, QStringList> commands{
-        {"sshdSetup", {"omarchy-setup-security-sshd"}},
-        {"sshdRemove", {"omarchy-remove-security-sshd"}},
-        {"fingerprintRemove", {"omarchy-remove-security-fingerprint"}},
-        {"fido2Remove", {"omarchy-remove-security-fido2"}},
-        {"dockerSetup", {"omarchy-setup-security-sudoless-docker"}},
-        {"dockerRemove", {"omarchy-remove-security-sudoless-docker"}},
-        {"sudoPasswordless", {"omarchy-sudo-passwordless"}},
-        {"sudoPasswordlessOff", {"omarchy-sudo-passwordless", "--disable"}},
-        {"passwordlessLogin", {"omarchy-setup-security-passwordless-login"}},
-        {"passwordlessLoginOff", {"omarchy-setup-security-passwordless-login", "--disable"}},
-        {"secureBoot", {"omarchy-setup-security-secure-boot"}},
+        {"tpmSetup", {"omarchy-security-tpm"}},
+        {"sshSwitchTpm", {"bash", "-c", "omarchy-security-ssh-agent && omarchy-security-ssh-key"}},
+        {"sshPublish", {"omarchy-security-ssh-publish"}},
+        {"sshRevoke", {"omarchy-security-ssh-revoke"}},
+        {"sshSync", {"omarchy-security-ssh-sync"}},
         {"gitSetup", {"omarchy-setup-git"}},
         {"githubLogin", {"gh", "auth", "login", "--web", "--git-protocol", "https"}},
         {"themeUpdate", {"omarchy-theme-update"}},
         {"iconsUpdate", {"omarchy-icons-update"}},
         {"gamesUpdate", {"omarchy-games-vibes-update"}},
+        {"miseUpdate", {"omarchy-update-mise"}},
+        {"orphanPkgs", {"omarchy-update-orphan-pkgs"}},
         {"timeSync", {"omarchy-update-time"}},
         {"restartAudio", {"omarchy-restart-audio"}},
         {"restartWifi", {"omarchy-restart-wifi"}},
@@ -321,11 +368,20 @@ QStringList Store::terminalCommand(const QString &id) {
         {"refreshDock", {"omarchy-refresh-dock"}},
         {"refreshHyprsunset", {"omarchy-refresh-hyprsunset"}},
         {"refreshTmux", {"omarchy-refresh-tmux"}},
+        {"refreshHerdr", {"omarchy-refresh-herdr"}},
+        {"refreshChromium", {"omarchy-refresh-chromium"}},
+        {"refreshPacman", {"omarchy-refresh-pacman"}},
+        {"refreshNvim", {"omarchy-nvim-refresh"}},
         {"rollcall", {"omarchy-rollcall"}},
+        {"batteryUsage", {"omarchy-battery-usage"}},
+        {"voxtypeConfig", {"omarchy-voxtype-config"}},
+        {"voxtypeModel", {"omarchy-voxtype-model"}},
+        {"voiceSetup", {"omarchy-voice", "setup"}},
+        {"voiceInstallLang", {"omarchy-voice", "language", "--install"}},
+        {"voiceDoctor", {"omarchy-voice", "doctor"}},
         {"snapshotRestoreCurrent", {"omarchy-snapshot", "restore"}},
         {"factoryReset", {"omarchy-system-factory-reset"}},
         {"hybridGpu", {"omarchy-toggle-hybrid-gpu"}},
-        {"sshAgentRemove", {"omarchy-remove-service-ssh-agent"}},
     };
     if (commands.contains(id))
         return commands.value(id);

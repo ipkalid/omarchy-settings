@@ -18,7 +18,9 @@ SettingsPage {
     readonly property var bar: backend.lists.bar || ({})
     readonly property var sections: bar.sections || ({})
     readonly property var available: bar.available || []
-    readonly property bool working: ["bar.move", "bar.add", "bar.remove"].some(a => backend.busy.indexOf(a) >= 0)
+    readonly property var bars: bar.bars || []
+    readonly property string activeBar: bar.activeBar || "omarchy.bar"
+    readonly property bool working: ["bar.move", "bar.add", "bar.remove", "bar.use", "bar.resetBar", "bar.defaults"].some(a => backend.busy.indexOf(a) >= 0)
     readonly property var order: ["left", "centerBegin", "center", "centerEnd", "right", "tray"]
     readonly property var sectionNames: ({
         left: qsTr("Left"), centerBegin: qsTr("Center, before the clock"), center: qsTr("Center"),
@@ -86,6 +88,26 @@ SettingsPage {
             setting: "bar.scaleWithFont"
             label: qsTr("Bar grows with the text size")
             sublabel: qsTr("The size above is for the standard text size, and follows Fonts › Text size")
+        }
+        SettingRow {
+            visible: page.bars.length > 1
+            label: qsTr("Active bar")
+            sublabel: qsTr("Switch between Omarchy's built-in bar and custom bar plugins")
+            ChoiceBox {
+                maxWidth: ui.s(220)
+                model: page.bars
+                textRole: "name"
+                valueRole: "id"
+                enabled: !page.working
+                currentIndex: Math.max(0, page.bars.findIndex(b => b.id === page.activeBar))
+                onActivated: {
+                    if (currentValue === "omarchy.bar")
+                        backend.act("bar.resetBar", [], ["bar", "plugins"])
+                    else if (currentValue)
+                        backend.act("bar.use", [currentValue], ["bar", "plugins"])
+                }
+                Accessible.name: qsTr("Active bar")
+            }
         }
     }
 
@@ -248,6 +270,13 @@ SettingsPage {
                 anchors.verticalCenter: parent.verticalCenter
                 onClicked: backend.act("bar.add", [widget.currentValue, where.currentValue], ["bar", "plugins"])
             }
+        }
+        ButtonRow {
+            label: qsTr("Restore default bar layout")
+            sublabel: qsTr("Puts Omarchy's default widgets back on the bar")
+            text: qsTr("Restore Defaults")
+            enabled: !page.working
+            onClicked: backend.act("bar.defaults", [], ["bar", "plugins"])
         }
     }
 }

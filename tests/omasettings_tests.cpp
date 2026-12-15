@@ -3020,6 +3020,242 @@ private slots:
         QVERIFY(ids.contains("desktop.dockVisibility"));
         QVERIFY(ids.contains("desktop.dockBackground"));
     }
+
+    // ---- Omarchy 4.6.1+ / 4.7 unified security, Ethernet, Tailscale, Agents, Voice, Camera ----
+    void securityUnifiedCommandsAndTpmSsh() {
+        QTemporaryDir dir;
+        FakeSystem sys;
+        // Stub unified omarchy-security-* commands in m_paths.omarchy/bin to test 4.7/edge mode.
+        for (const char *bin : {"omarchy-security-fingerprint", "omarchy-security-fido2", "omarchy-security-sshd",
+                                "omarchy-security-sudoless-docker", "omarchy-security-passwordless-login",
+                                "omarchy-security-passwordless-sudo", "omarchy-security-secure-boot",
+                                "omarchy-security-password", "omarchy-security-ssh-agent",
+                                "omarchy-security-ssh-publish", "omarchy-security-ssh-sync",
+                                "omarchy-security-tpm", "omarchy-hw-tpm2", "omarchy-luks-tpm2",
+                                "omarchy-authenticated-github",
+                                "omarchy-launch-floating-terminal-with-presentation"}) {
+            const QString p = dir.path() + "/omarchy/bin/" + QString::fromUtf8(bin);
+            writeText(p, "#!/bin/sh\n");
+            QFile::setPermissions(p, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        }
+        sys.answer("omarchy-hw-tpm2", "");
+        sys.answer("omarchy-luks-tpm2 --active", "");
+        sys.answer("omarchy-security-ssh-agent --active", "");
+        sys.answer("omarchy-authenticated-github", "");
+        sys.answer("omarchy-security-ssh-sync --active", "");
+        sys.answer("omarchy-security-passwordless-login --active", "");
+        sys.answer("omarchy-security-passwordless-sudo --active", "");
+
+        Store store(pathsIn(dir), sys.exec());
+        QStringList launched;
+        store.setLauncher([&](const QString &prog, const QStringList &args) {
+            launched << (QStringList{QFileInfo(prog).fileName()} + args).join(' ');
+            return true;
+        });
+
+        QCOMPARE(store.terminalCommand("sshdSetup"), QStringList{"omarchy-security-sshd"});
+        QCOMPARE(store.terminalCommand("sshdRemove"), (QStringList{"omarchy-security-sshd", "--disable"}));
+        QCOMPARE(store.terminalCommand("fingerprintRemove"), (QStringList{"omarchy-security-fingerprint", "--disable"}));
+        QCOMPARE(store.terminalCommand("fido2Remove"), (QStringList{"omarchy-security-fido2", "--disable"}));
+        QCOMPARE(store.terminalCommand("dockerSetup"), QStringList{"omarchy-security-sudoless-docker"});
+        QCOMPARE(store.terminalCommand("dockerRemove"), (QStringList{"omarchy-security-sudoless-docker", "--disable"}));
+        QCOMPARE(store.terminalCommand("sudoPasswordless"), QStringList{"omarchy-security-passwordless-sudo"});
+        QCOMPARE(store.terminalCommand("sudoPasswordlessOff"), (QStringList{"omarchy-security-passwordless-sudo", "--disable"}));
+        QCOMPARE(store.terminalCommand("passwordlessLogin"), QStringList{"omarchy-security-passwordless-login"});
+        QCOMPARE(store.terminalCommand("passwordlessLoginOff"), (QStringList{"omarchy-security-passwordless-login", "--disable"}));
+        QCOMPARE(store.terminalCommand("secureBoot"), (QStringList{"env", "OMARCHY_PRESENTATION=1", "omarchy-security-secure-boot"}));
+        QCOMPARE(store.terminalCommand("sshAgentRemove"), (QStringList{"omarchy-security-ssh-agent", "--disable-gcr"}));
+        QCOMPARE(store.terminalCommand("tpmSetup"), QStringList{"omarchy-security-tpm"});
+        QCOMPARE(store.terminalCommand("sshPublish"), QStringList{"omarchy-security-ssh-publish"});
+        QCOMPARE(store.terminalCommand("sshRevoke"), QStringList{"omarchy-security-ssh-revoke"});
+        QCOMPARE(store.terminalCommand("sshSync"), QStringList{"omarchy-security-ssh-sync"});
+
+        QCOMPARE(store.act("launch", {"fingerprint"}), QString());
+        QCOMPARE(launched.last(), QString("omarchy-security-fingerprint"));
+        QCOMPARE(store.act("launch", {"password"}), QString());
+        QVERIFY(launched.last().contains("omarchy-security-password"));
+        QCOMPARE(store.act("launch", {"fido2"}), QString());
+        QVERIFY(launched.last().contains("omarchy-security-fido2"));
+
+        const QVariantMap sec = store.list("security").toMap();
+        QVERIFY(sec.value("tpmHardware").toBool());
+        QVERIFY(sec.value("tpmAvailable").toBool());
+        QVERIFY(sec.value("tpmEnabled").toBool());
+        QVERIFY(sec.value("sshTpmAgent").toBool());
+        QVERIFY(sec.value("sshPublishAvailable").toBool());
+        QVERIFY(sec.value("githubAuth").toBool());
+        QVERIFY(sec.value("sshSyncActive").toBool());
+        QVERIFY(sec.value("passwordlessLogin").toBool());
+        QVERIFY(sec.value("passwordlessSudo").toBool());
+    }
+
+    void ethernetTailscaleAndAudioStreamMoving() {
+        QTemporaryDir dir;
+        FakeSystem sys;
+        const QString helper = dir.path() + "/omarchy/bin/omarchy-audio-output-set-default";
+        writeText(helper, "#!/bin/sh\n");
+        QFile::setPermissions(helper, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        sys.answer("omarchy-network-ethernet status --json",
+                   R"({"interfaces":[{"device":"enp9s0","connected":true,"carrier":true,"speed_mbps":1000,"ip":"192.168.1.50","prefix":24,"gateway":"192.168.1.1","dns":["1.1.1.1"]}]})");
+        sys.answer("omarchy-network-ethernet list --json",
+                   R"([{"name":"Wired 1","uuid":"11111111-1111-1111-1111-111111111111","active":true}])");
+        sys.answer("pactl -f json list sinks",
+                   R"([{"name":"alsa_out","properties":{"object.id":"42"}}])");
+        Store store(pathsIn(dir), sys.exec());
+
+        const QVariantMap eth = store.list("ethernet").toMap();
+        QCOMPARE(eth.value("interfaces").toList().size(), 1);
+        QCOMPARE(eth.value("profiles").toList().size(), 1);
+        QCOMPARE(store.act("ethernet.connect", {"enp9s0"}), QString());
+        QVERIFY(sys.calls.contains("omarchy-network-ethernet connect enp9s0"));
+        QCOMPARE(store.act("ethernet.disconnect", {"enp9s0"}), QString());
+        QVERIFY(sys.calls.contains("omarchy-network-ethernet disconnect enp9s0"));
+        QCOMPARE(store.act("ethernet.dhcp", {"enp9s0"}), QString());
+        QVERIFY(sys.calls.contains("omarchy-network-ethernet dhcp enp9s0"));
+        QCOMPARE(store.act("ethernet.static", {"192.168.1.50/24", "192.168.1.1", "1.1.1.1, 8.8.8.8", "enp9s0"}), QString());
+        QVERIFY(sys.calls.contains("omarchy-network-ethernet static 192.168.1.50/24 --gateway 192.168.1.1 --dns 1.1.1.1,8.8.8.8 enp9s0"));
+        QVERIFY(!store.act("ethernet.static", {"bad-ip", "192.168.1.1", "", "enp9s0"}).isEmpty());
+        QVERIFY(!store.act("ethernet.static", {"192.168.1.50/24", "bad-gw", "", "enp9s0"}).isEmpty());
+        QVERIFY(!store.act("ethernet.static", {"192.168.1.50/24", "192.168.1.1", "not-dns", "enp9s0"}).isEmpty());
+        QVERIFY(!store.act("ethernet.forget", {"-flag"}).isEmpty());
+        QCOMPARE(store.act("ethernet.forget", {"Wired 1"}), QString());
+        QVERIFY(sys.calls.contains("omarchy-network-ethernet forget Wired 1"));
+
+        QCOMPARE(store.act("tailscale.up", {false}), QString());
+        QVERIFY(sys.calls.contains("tailscale up"));
+        QCOMPARE(store.act("tailscale.down", {}), QString());
+        QVERIFY(sys.calls.contains("tailscale down"));
+
+        // Switching default audio output uses Omarchy's stream-moving helper when present.
+        QCOMPARE(store.write("sound.output", "alsa_out"), QString());
+        QVERIFY(sys.calls.contains("omarchy-audio-output-set-default 42 alsa_out"));
+    }
+
+    void agentsVoiceCameraAndAudioExtras() {
+        QTemporaryDir dir;
+        FakeSystem sys;
+        for (const char *bin : {"omarchy-agent-account-list", "omarchy-agent-instructions", "omarchy-voice",
+                                "omarchy-camera", "omarchy-camera-tuning", "omarchy-camera-privacy",
+                                "omarchy-audio-tuning", "omarchy-audio-mv7plus", "omarchy-hw-webcam"}) {
+            const QString p = dir.path() + "/omarchy/bin/" + QString::fromUtf8(bin);
+            writeText(p, "#!/bin/sh\n");
+            QFile::setPermissions(p, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        }
+        writeText(dir.path() + "/config/omarchy/voice.json",
+                  R"({"voice":"man","effect":"ribbons","language":"en","confirm_destructive_actions":false})");
+        sys.answer("omarchy-agent-account-list --json",
+                   R"([{"provider":"claude","name":"Claude","active":"main","threshold":90,"accounts":[{"id":"main","label":"Main","signedIn":true,"active":true}]}])");
+        sys.answer("omarchy-camera-tuning match", "xps-13\n");
+        sys.answer("omarchy-camera-tuning status", "active\n");
+        sys.answer("omarchy-camera-privacy status", "on\n");
+        sys.answer("omarchy-camera status --json", R"({"brightness":0.15,"gamma":1.2,"contrast":1.0,"saturation":1.1,"warmth":0.0,"tint":0.0})");
+        sys.answer("omarchy-audio-tuning match", "xps-13-speakers\n");
+        sys.answer("omarchy-audio-tuning status", "active\n");
+        sys.answer("omarchy-audio-mv7plus status --json",
+                   R"({"mode":"manual","gain":24,"tone":10,"hpf":"75","denoiser":true,"popper":false,"limiter":true,"compressor":"medium"})");
+
+        Store store(pathsIn(dir), sys.exec());
+
+        // Agent accounts & validation.
+        QCOMPARE(store.list("agentAccounts").toList().size(), 1);
+        QCOMPARE(store.act("agent.accountUse", {"claude", "work"}), QString());
+        QVERIFY(sys.calls.contains("omarchy-agent-account-use claude work"));
+        QVERIFY(!store.act("agent.accountUse", {"unknown", "work"}).isEmpty());
+        QCOMPARE(store.act("agent.accountThreshold", {"claude", 85}), QString());
+        QVERIFY(sys.calls.contains("omarchy-agent-account-threshold claude 85"));
+        QVERIFY(!store.act("agent.accountThreshold", {"claude", 10}).isEmpty());
+        QCOMPARE(store.act("agent.accountRename", {"codex", "main", "Work"}), QString());
+        QVERIFY(sys.calls.contains("omarchy-agent-account-rename codex main Work"));
+        QCOMPARE(store.act("agent.instructionsLink", {}), QString());
+        QVERIFY(sys.calls.contains("omarchy-agent-instructions"));
+
+        // Omarchy Voice read/write & exportability.
+        QCOMPARE(store.read("voice.voice").toString(), QString("man"));
+        QCOMPARE(store.read("voice.effect").toString(), QString("ribbons"));
+        QCOMPARE(store.read("voice.language").toString(), QString("en"));
+        QCOMPARE(store.read("voice.confirmDestructive"), QVariant(false));
+        QCOMPARE(store.write("voice.voice", "woman"), QString());
+        QVERIFY(sys.calls.contains("omarchy-voice voice woman"));
+        QCOMPARE(store.write("voice.effect", "halo"), QString());
+        QVERIFY(sys.calls.contains("omarchy-voice effect halo"));
+        QCOMPARE(store.write("voice.language", "auto"), QString());
+        QVERIFY(sys.calls.contains("omarchy-voice language auto"));
+        QCOMPARE(store.write("voice.confirmDestructive", true), QString());
+        QVERIFY(sys.calls.contains("omarchy-voice confirm-destructive-actions on"));
+        QVERIFY(!Store::isMachineSpecific("voice.voice"));
+
+        // Camera & Audio tuning / Shure MV7+ controls + machine-specific guard.
+        QVERIFY(Store::isMachineSpecific("camera.brightness"));
+        QVERIFY(Store::isMachineSpecific("sound.speakerTuning"));
+        QVERIFY(Store::isMachineSpecific("sound.mv7Gain"));
+        QCOMPARE(store.read("camera.tuning"), QVariant(true));
+        QCOMPARE(store.read("camera.brightness").toDouble(), 0.15);
+        QCOMPARE(store.write("camera.brightness", -0.25), QString());
+        QVERIFY(sys.calls.contains("omarchy-camera brightness -- -0.25"));
+        QCOMPARE(store.act("camera.reset", {}), QString());
+        QVERIFY(sys.calls.contains("omarchy-camera reset"));
+        QCOMPARE(store.read("sound.speakerTuning"), QVariant(true));
+        QCOMPARE(store.write("sound.speakerTuning", false), QString());
+        QVERIFY(sys.calls.contains("omarchy-audio-tuning off"));
+        QCOMPARE(store.read("sound.mv7Mode").toString(), QString("manual"));
+        QCOMPARE(store.read("sound.mv7Gain").toInt(), 24);
+        QCOMPARE(store.write("sound.mv7Tone", -20), QString());
+        QVERIFY(sys.calls.contains("omarchy-audio-mv7plus tone -- -20"));
+        QCOMPARE(store.write("sound.mv7Compressor", "heavy"), QString());
+        QVERIFY(sys.calls.contains("omarchy-audio-mv7plus compressor heavy"));
+
+        // StateWatcher covers voice.json and camera.conf.
+        const Paths p = pathsIn(dir);
+        const QList<WatchRule> rules = StateWatcher::rules(p);
+        QStringList ids, lists;
+        StateWatcher::resolve(rules, {"voice.voice", "voice.effect", "camera.brightness"},
+                              p.config + "/omarchy/voice.json", ids, lists);
+        QVERIFY(ids.contains("voice.voice"));
+        QVERIFY(ids.contains("voice.effect"));
+        QVERIFY(lists.contains("agentInfo"));
+        ids.clear(); lists.clear();
+        StateWatcher::resolve(rules, {"voice.voice", "camera.brightness"},
+                              p.config + "/omarchy/camera.conf", ids, lists);
+        QVERIFY(ids.contains("camera.brightness"));
+        QVERIFY(lists.contains("camera"));
+    }
+
+    void barCustomDefaultsMonitorBrightnessAndPhase3() {
+        QTemporaryDir dir;
+        FakeSystem sys;
+        sys.answer("omarchy-brightness-display --monitor DP-1", "65%\n");
+        Store store(pathsIn(dir), sys.exec());
+
+        const QVariantMap br = store.list("monitorBrightness:DP-1").toMap();
+        QVERIFY(br.value("supported").toBool());
+        QCOMPARE(br.value("value").toInt(), 65);
+        QCOMPARE(store.act("display.monitorBrightness", {"DP-1", 80}), QString());
+        QVERIFY(sys.calls.contains("omarchy-brightness-display --no-osd --monitor DP-1 80%"));
+        QVERIFY(!store.act("display.monitorBrightness", {"../bad", 80}).isEmpty());
+
+        QCOMPARE(store.act("bar.use", {"local.neon-bar"}), QString());
+        QVERIFY(sys.calls.contains("omarchy-bar use local.neon-bar"));
+        QCOMPARE(store.act("bar.resetBar", {}), QString());
+        QVERIFY(sys.calls.contains("omarchy-bar reset"));
+        QCOMPARE(store.act("bar.defaults", {}), QString());
+        QVERIFY(sys.calls.contains("omarchy-bar defaults"));
+        QCOMPARE(store.act("dock.defaults", {}), QString());
+        QVERIFY(sys.calls.contains("omarchy-dock defaults"));
+        QCOMPARE(store.act("theme.refresh", {}), QString());
+        QVERIFY(sys.calls.contains("omarchy-theme-refresh"));
+        QCOMPARE(store.act("system.tiny", {}), QString());
+        QVERIFY(sys.calls.contains("omarchy-system-tiny on"));
+
+        QCOMPARE(store.terminalCommand("miseUpdate"), QStringList{"omarchy-update-mise"});
+        QCOMPARE(store.terminalCommand("orphanPkgs"), QStringList{"omarchy-update-orphan-pkgs"});
+        QCOMPARE(store.terminalCommand("batteryUsage"), QStringList{"omarchy-battery-usage"});
+        QCOMPARE(store.terminalCommand("refreshHerdr"), QStringList{"omarchy-refresh-herdr"});
+        QCOMPARE(store.terminalCommand("refreshChromium"), QStringList{"omarchy-refresh-chromium"});
+        QCOMPARE(store.terminalCommand("refreshPacman"), QStringList{"omarchy-refresh-pacman"});
+        QCOMPARE(store.terminalCommand("refreshNvim"), QStringList{"omarchy-nvim-refresh"});
+        QCOMPARE(store.terminalCommand("voxtypeConfig"), QStringList{"omarchy-voxtype-config"});
+        QCOMPARE(store.terminalCommand("voxtypeModel"), QStringList{"omarchy-voxtype-model"});
+    }
 };
 
 QTEST_MAIN(OmasettingsTests)

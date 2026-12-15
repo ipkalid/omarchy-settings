@@ -80,6 +80,18 @@ SettingsPage {
             label: qsTr("Dictation")
             options: page.installedIn("dictation")
         }
+        ButtonRow {
+            visible: backend.values["general.dictation"] === "voxtype"
+            label: qsTr("Voxtype configuration")
+            text: qsTr("Configure…")
+            onClicked: backend.act("launch", ["voxtypeConfig"])
+        }
+        ButtonRow {
+            visible: backend.values["general.dictation"] === "voxtype"
+            label: qsTr("Voxtype AI model")
+            text: qsTr("Set Up…")
+            onClicked: backend.act("launch", ["voxtypeModel"])
+        }
     }
 
     SettingsGroup {

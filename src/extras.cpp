@@ -52,13 +52,128 @@ QVariant Store::listVpn() {
         c["active"] = f[4] == "yes";
         connections << c;
     }
+    QVariantMap tailscale;
+    const bool tsInstalled = !QStandardPaths::findExecutable("tailscale").isEmpty();
+    tailscale["installed"] = tsInstalled;
+    if (tsInstalled) {
+        const QJsonObject ts = QJsonDocument::fromJson(run("tailscale", {"status", "--json"}, 5000).out).object();
+        const QString state = ts.value("BackendState").toString();
+        tailscale["state"] = state;
+        tailscale["running"] = state == "Running";
+        tailscale["needsLogin"] = state == "NeedsLogin";
+        const QJsonArray ips = ts.value("TailscaleIPs").toArray();
+        if (!ips.isEmpty())
+            tailscale["ip"] = ips.first().toString();
+        tailscale["hostName"] = ts.value("Self").toObject().value("HostName").toString();
+        const QString tailnet = ts.value("CurrentTailnet").toObject().value("Name").toString();
+        tailscale["tailnet"] = tailnet.isEmpty() ? ts.value("MagicDNSSuffix").toString() : tailnet;
+        tailscale["exitNode"] = !ts.value("ExitNodeStatus").toObject().value("ID").toString().isEmpty();
+    }
+
     QVariantMap out;
     out["connections"] = connections;
     // NetworkManager speaks WireGuard itself; the tools add `wg` for status.
     // OpenVPN needs NetworkManager's plugin, not just the openvpn program.
     out["wireguard"] = !QStandardPaths::findExecutable("wg").isEmpty();
     out["openvpn"] = QFileInfo::exists("/usr/lib/NetworkManager/VPN/nm-openvpn-service.name");
+    out["tailscale"] = tailscale;
     return out;
+}
+
+QString Store::actTailscale(const QString &action, const QVariantList &args) {
+    if (action == "tailscale.up") {
+        if (args.value(0).toBool())
+            return launchTerminal({"tailscale", "up"});
+        return runOk("tailscale", {"up"}, 30000);
+    }
+    if (action == "tailscale.down")
+        return runOk("tailscale", {"down"}, 15000);
+    if (action == "tailscale.admin")
+        return launch("xdg-open", {"https://login.tailscale.com/admin/machines"});
+    if (action == "tailscale.panel")
+        return runOk("omarchy-shell", {"shell", "summon", "omarchy.tailscale"}, 5000);
+    return tr("Unknown action %1").arg(action);
+}
+
+// --- Ethernet -------------------------------------------------------------------
+
+static bool validEthTarget(const QString &s) {
+    return !s.isEmpty() && s.size() <= 128 && !s.startsWith('-') && !s.contains('\n') && !s.contains('\r');
+}
+
+QVariant Store::listEthernet() {
+    const QJsonObject status = QJsonDocument::fromJson(
+        run("omarchy-network-ethernet", {"status", "--json"}, 10000).out).object();
+    const QJsonDocument profilesDoc = QJsonDocument::fromJson(
+        run("omarchy-network-ethernet", {"list", "--json"}, 10000).out);
+    QVariantList profiles;
+    if (profilesDoc.isArray())
+        profiles = profilesDoc.array().toVariantList();
+    else if (profilesDoc.isObject())
+        profiles = profilesDoc.object().value("profiles").toArray().toVariantList();
+    return QVariantMap{{"interfaces", status.value("interfaces").toArray().toVariantList()},
+                       {"profiles", profiles}};
+}
+
+QString Store::actEthernet(const QString &action, const QVariantList &args) {
+    const QString a0 = args.value(0).toString().trimmed();
+    if (action == "ethernet.connect") {
+        QStringList cmd{"connect"};
+        if (!a0.isEmpty()) {
+            if (!validEthTarget(a0))
+                return tr("Unknown Ethernet interface %1").arg(a0);
+            cmd << a0;
+        }
+        return runOk("omarchy-network-ethernet", cmd, 30000);
+    }
+    if (action == "ethernet.disconnect") {
+        QStringList cmd{"disconnect"};
+        if (!a0.isEmpty()) {
+            if (!validEthTarget(a0))
+                return tr("Unknown Ethernet interface %1").arg(a0);
+            cmd << a0;
+        }
+        return runOk("omarchy-network-ethernet", cmd, 15000);
+    }
+    if (action == "ethernet.dhcp") {
+        QStringList cmd{"dhcp"};
+        if (!a0.isEmpty()) {
+            if (!validEthTarget(a0))
+                return tr("Unknown Ethernet interface %1").arg(a0);
+            cmd << a0;
+        }
+        return runOk("omarchy-network-ethernet", cmd, 30000);
+    }
+    if (action == "ethernet.static") {
+        // args: ip/prefix, gateway, dns (comma-separated, optional), interface/profile (optional)
+        static const QRegularExpression cidr(R"(^\d{1,3}(\.\d{1,3}){3}/\d{1,2}$)");
+        static const QRegularExpression ipv4(R"(^\d{1,3}(\.\d{1,3}){3}$)");
+        static const QRegularExpression dnsList(R"(^\d{1,3}(\.\d{1,3}){3}(,\s*\d{1,3}(\.\d{1,3}){3})*$)");
+        const QString gw = args.value(1).toString().trimmed();
+        const QString dns = args.value(2).toString().trimmed();
+        const QString target = args.value(3).toString().trimmed();
+        if (!cidr.match(a0).hasMatch())
+            return tr("Enter an IPv4 address with prefix, like 192.168.1.50/24");
+        if (!ipv4.match(gw).hasMatch())
+            return tr("Enter a gateway address, like 192.168.1.1");
+        if (!dns.isEmpty() && !dnsList.match(dns).hasMatch())
+            return tr("DNS servers are IPv4 addresses separated by commas");
+        QStringList cmd{"static", a0, "--gateway", gw};
+        if (!dns.isEmpty())
+            cmd << "--dns" << QString(dns).remove(' ');
+        if (!target.isEmpty()) {
+            if (!validEthTarget(target))
+                return tr("Unknown Ethernet interface %1").arg(target);
+            cmd << target;
+        }
+        return runOk("omarchy-network-ethernet", cmd, 30000);
+    }
+    if (action == "ethernet.forget") {
+        if (!validEthTarget(a0))
+            return tr("Unknown Ethernet profile %1").arg(a0);
+        return runOk("omarchy-network-ethernet", {"forget", a0}, 15000);
+    }
+    return tr("Unknown action %1").arg(action);
 }
 
 QString Store::actVpn(const QString &action, const QVariantList &args) {
@@ -250,7 +365,25 @@ QVariant Store::listBar() {
     std::sort(available.begin(), available.end(), [](const QVariant &a, const QVariant &b) {
         return a.toMap().value("name").toString().compare(b.toMap().value("name").toString(), Qt::CaseInsensitive) < 0;
     });
-    return QVariantMap{{"sections", sections}, {"available", available}};
+    // Custom bar plugins (kind "bar" or "bar-option"), besides Omarchy's own.
+    QVariantList bars;
+    for (const QVariantMap &p : plugins) {
+        const QStringList kinds = p.value("kinds").toStringList();
+        if (kinds.contains("bar") || kinds.contains("bar-option"))
+            bars << QVariantMap{{"id", p.value("id")}, {"name", p.value("name")}, {"enabled", p.value("enabled")}};
+    }
+    std::sort(bars.begin(), bars.end(), [](const QVariant &a, const QVariant &b) {
+        return a.toMap().value("name").toString().compare(b.toMap().value("name").toString(), Qt::CaseInsensitive) < 0;
+    });
+    QString activeBar = QStringLiteral("omarchy.bar");
+    for (const QVariant &v : bars) {
+        const QVariantMap b = v.toMap();
+        if (b.value("enabled").toBool() && b.value("id").toString() != "omarchy.bar") {
+            activeBar = b.value("id").toString();
+            break;
+        }
+    }
+    return QVariantMap{{"sections", sections}, {"available", available}, {"bars", bars}, {"activeBar", activeBar}};
 }
 
 // The shell saves shell.json a moment after it changes the layout; wait for
@@ -262,12 +395,26 @@ void Store::waitForShellWrite(const QDateTime &before) {
 }
 
 QString Store::actBar(const QString &action, const QVariantList &args) {
+    const QDateTime before = QFileInfo(m_paths.config + "/omarchy/shell.json").lastModified();
+    QString error;
+    if (action == "bar.defaults") {
+        error = runOk("omarchy-bar", {"defaults"}, 15000);
+        if (error.isEmpty())
+            waitForShellWrite(before);
+        return error;
+    }
+    if (action == "bar.resetBar") {
+        error = runOk("omarchy-bar", {"reset"}, 15000);
+        if (error.isEmpty())
+            waitForShellWrite(before);
+        return error;
+    }
     const QString id = args.value(0).toString();
     if (!validId(id))
         return tr("Unknown widget %1").arg(id);
-    const QDateTime before = QFileInfo(m_paths.config + "/omarchy/shell.json").lastModified();
-    QString error;
-    if (action == "bar.move") {
+    if (action == "bar.use") {
+        error = runOk("omarchy-bar", {"use", id}, 15000);
+    } else if (action == "bar.move") {
         // args: id, from section, from index, to section, to index
         const QString from = args.value(1).toString(), to = args.value(3).toString();
         if (!barSections.contains(from) || !barSections.contains(to))

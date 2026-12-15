@@ -7,9 +7,9 @@ on [Omarchy](https://omarchy.org), laid out like a desktop settings app and
 drawn like the Omarchy shell's own panels, in the current theme's colors and
 monospace font.
 
-- **23 panes**, from Wi-Fi, sound, and power to the keyboard, printers, and
-  the firewall, with a search that lists the matching pages and apps in every
-  pane and outlines the setting it found.
+- **26 panes**, from Wi-Fi, Ethernet, sound, and power to Agents & Voice,
+  Camera, keyboard, printers, and the firewall, with a search that lists the
+  matching pages and apps in every pane and outlines the setting it found.
 - **Multiple displays**: drag displays into place edge to edge, identify
   which is which, pick the main display, mirror one onto another, choose
   which workspaces open where, and set adaptive sync, 10-bit color, and HDR.
@@ -40,16 +40,16 @@ monospace font.
 
 | Pane | What's in it |
 | --- | --- |
-| Wi-Fi | Networks, hidden networks, DNS servers, Wi-Fi band |
-| Bluetooth, VPN | Pairing; WireGuard and OpenVPN connections (import, sign in, install support) |
-| Power | Battery health, charge cycles, and charge limit; power mode now, on the adapter, and on battery; hibernation |
-| General | About, updates and update channel, language, number and date formats, edition, time zone and clock, default apps and file types, where screenshots and recordings go, login items, web apps, hooks (your scripts that run after an update or a theme change), Sync, hardware check and troubleshooting, changes and backup |
-| Apps | Everything Omarchy's Install and Remove menus offer (browsers, AI apps, coding agents, CLI tools, services, editors, terminals, games, dev environments, dictation, package pickers), with what's installed, so those menus can stay hidden; AppImages, added to the app launcher with their own icons and updated from where their makers publish them |
-| Appearance | Theme gallery, icon sets, installing and removing themes and icon sets, corners or a radius of your own, transparency, animations, shadows, which apps follow the theme, text size, spacing, font |
-| Desktop & Dock, Bar, Omarchy Menu, Plugins | Dock visibility, background, position, and pinned apps, window layout and gaps, full screen desktop, window rules, focus and the pointer; the bar's widgets, their order, and each widget's own options (the clock, weather and its place, indicators, agents, and any plugin's), the bar's size and opacity; hiding parts of the Omarchy menu, your own menu items, and every Settings page as a submenu under Settings in the menu (and in its search); shell plugins and updates |
-| Displays, Wallpaper | Arranging displays by dragging them edge to edge, identifying which is which, the main display, mirroring, which workspaces open on which display; resolution, refresh, scale, rotation, adaptive sync, 10-bit color and HDR, remembered per monitor whichever port it is plugged into; Night Shift and its schedule; wallpapers and adding your own |
-| Notifications, Sound | Do Not Disturb, crash reports; output and input devices and volume |
-| Lock Screen, Login & Security, Firewall | Idle times; password, fingerprint, security keys, passwordless login, Secure Boot; ufw on/off and open ports |
+| Wi-Fi, Ethernet | Networks, hidden networks, DNS servers, Wi-Fi band; wired Ethernet status, DHCP, static IPv4, and saved profiles |
+| Bluetooth, VPN | Pairing; Tailscale, WireGuard, and OpenVPN connections (import, sign in, install support) |
+| Power | Battery health, charge cycles, charge limit, and usage test; power mode now, on the adapter, and on battery; hibernation |
+| General | About (platform, Windows OEM key), updates (mise tools, orphan packages) and update channel, language, number and date formats, edition, time zone and clock, default apps and file types, where screenshots and recordings go, login items, web apps, hooks, Sync, hardware check, Reboot into Tiny, and troubleshooting, changes and backup |
+| Apps, Agents & Voice | Everything Omarchy's Install and Remove menus offer plus AppImages; Claude, Codex, and Grok subscription accounts and switch thresholds, shared `AGENTS.md` instructions, local Open Models, and Omarchy Voice settings |
+| Appearance | Theme gallery, refresh current theme, icon sets, installing and removing themes and icon sets, corners or a radius of your own, transparency, animations, shadows, which apps follow the theme, text size, spacing, font |
+| Desktop & Dock, Bar, Omarchy Menu, Plugins | Dock visibility, background, position, pinned apps, and defaults, window layout and gaps, full screen desktop, window rules, focus and the pointer; the bar's active bar plugin, widgets, order, defaults, options, size and opacity; hiding parts of the Omarchy menu, custom menu items, and Settings search entries; shell plugins and updates |
+| Displays, Wallpaper | Arranging displays by dragging them edge to edge, identifying which is which, the main display, mirroring, workspace assignment, per-display brightness (backlight, DDC/CI, Apple displays), resolution, refresh, scale, rotation, adaptive sync, 10-bit color and HDR; Night Shift and its schedule; wallpapers |
+| Notifications, Sound, Camera | Do Not Disturb, crash reports; output and input devices (moving active streams), laptop speaker tuning, Shure MV7+ microphone DSP; webcam privacy switch, laptop camera tuning, and live image controls |
+| Lock Screen, Login & Security, Firewall | Idle times; password, fingerprint, security keys, passwordless login, TPM disk unlock, TPM SSH agent and GitHub SSH keys, Secure Boot; ufw on/off and open ports |
 | Keyboard, Mouse, Printers | Repeat, layouts and their variants, keyboard model, special keys, top row keys, backlight, a shortcut editor; pointer and trackpad gestures; printers |
 
 ## Getting to a page

@@ -21,6 +21,7 @@ HEADERS += \
 SOURCES += \
     src/main.cpp \
     src/backend.cpp \
+    src/agents.cpp \
     src/appimages.cpp \
     src/cli.cpp \
     src/extras.cpp \

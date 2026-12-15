@@ -82,6 +82,19 @@ SettingsPage {
             setup: "passwordlessLogin"
             remove: "passwordlessLoginOff"
         }
+        SettingRow {
+            visible: page.sec.tpmHardware === true && page.sec.tpmAvailable === true
+            label: qsTr("TPM disk unlock")
+            sublabel: page.sec.tpmEnabled ? qsTr("On: unlocks the encrypted disk with the TPM chip")
+                                          : qsTr("Off")
+            glyph: "\u{F035B}"
+            tint: page.sec.tpmEnabled ? ui.accent : ui.fg
+            OmaButton {
+                text: page.sec.tpmEnabled ? qsTr("Manage…") : qsTr("Set Up…")
+                bordered: !page.sec.tpmEnabled
+                onClicked: backend.act("launch", ["tpmSetup"], ["security"])
+            }
+        }
     }
 
     SettingsGroup {
@@ -95,7 +108,26 @@ SettingsPage {
             setup: "sshdSetup"
             remove: "sshdRemove"
         }
+        SettingRow {
+            visible: page.sec.sshTpmAgent === true
+            label: qsTr("SSH agent")
+            sublabel: qsTr("On: using this computer's TPM SSH agent")
+            glyph: "\u{F035B}"
+            tint: ui.accent
+        }
+        SettingRow {
+            visible: page.sec.sshTpmAgent !== true && page.sec.tpmHardware === true && page.hw.sshAgent === true && page.sec.sshPublishAvailable === true
+            label: qsTr("SSH agent")
+            sublabel: qsTr("Using gcr's SSH agent; switch to TPM to hold this computer's key in hardware")
+            glyph: "\u{F0306}"
+            tint: ui.accent
+            OmaButton {
+                text: qsTr("Switch to TPM…")
+                onClicked: backend.act("launch", ["sshSwitchTpm"], ["security", "hardware"])
+            }
+        }
         SetupRow {
+            visible: page.sec.sshTpmAgent !== true && !(page.sec.tpmHardware === true && page.hw.sshAgent === true && page.sec.sshPublishAvailable === true)
             label: qsTr("SSH agent")
             sublabel: page.hw.sshAgent ? qsTr("On: your SSH key passphrase is remembered for the session")
                                        : qsTr("Remember your SSH key passphrase for the session")
@@ -103,6 +135,30 @@ SettingsPage {
             on: page.hw.sshAgent === true
             setup: "sshAgent"
             remove: "sshAgentRemove"
+        }
+        ButtonRow {
+            visible: page.sec.tpmHardware === true && page.sec.sshPublishAvailable === true && page.sec.githubAuth === true
+            label: qsTr("Publish SSH key to GitHub")
+            sublabel: qsTr("Create this computer's TPM SSH key and add it to GitHub")
+            glyph: "\u{F0309}"
+            text: qsTr("Publish…")
+            onClicked: backend.act("launch", ["sshPublish"])
+        }
+        ButtonRow {
+            visible: page.sec.tpmHardware === true && page.sec.sshPublishAvailable === true && page.sec.githubAuth === true
+            label: qsTr("Revoke SSH key on GitHub")
+            sublabel: qsTr("Remove this or a lost computer's SSH key from GitHub")
+            glyph: "\u{F030A}"
+            text: qsTr("Revoke…")
+            onClicked: backend.act("launch", ["sshRevoke"])
+        }
+        ButtonRow {
+            visible: page.sec.sshSyncActive === true
+            label: qsTr("Sync SSH keys from GitHub")
+            sublabel: qsTr("Allow SSH keys from your GitHub account to sign in here")
+            glyph: "\u{F04E6}"
+            text: qsTr("Sync…")
+            onClicked: backend.act("launch", ["sshSync"])
         }
     }
 

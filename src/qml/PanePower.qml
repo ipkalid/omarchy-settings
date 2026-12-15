@@ -64,6 +64,13 @@ SettingsPage {
                 { value: "once", text: qsTr("Top up to 100% once") }
             ]
         }
+        ButtonRow {
+            visible: (backend.lists.power || {}).batteryUsage === true
+            label: qsTr("Battery usage test")
+            sublabel: qsTr("Measures heavy load, light load, and sleep power draw in a terminal")
+            text: qsTr("Run Test…")
+            onClicked: backend.act("launch", ["batteryUsage"])
+        }
     }
 
     SettingsGroup {

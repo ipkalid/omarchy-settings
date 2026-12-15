@@ -45,6 +45,8 @@ QList<WatchRule> StateWatcher::rules(const Paths &p) {
           "general.clockFormat", "general.clockVerticalFormat"},
          {"bar", "dock", "plugins"}},
         {config + "/omarchy/shell.toml", false, {"appearance.textSize", "appearance.spacingScale", "bar.*"}, {}},
+        {config + "/omarchy/voice.json", false, {"voice.*"}, {"agentInfo"}},
+        {config + "/omarchy/camera.conf", false, {"camera.*"}, {"camera"}},
         {config + "/omarchy/extensions/omarchy-menu.jsonc", false, {"integration.*"},
          {"menu", "menuCustom", "menuSearch"}},
         {config + "/omarchy/defaults", true, {"general.agent", "general.dictation"}, {}},
